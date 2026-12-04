@@ -21,6 +21,11 @@ const bannerSchema = new mongoose.Schema({
       'campaign_list_top',
       'following_list_top',
       'campaign_details_bottom',
+      'campaigns_page',
+      'fundraisers_page',
+      'ngos_page',
+      'discover_page',
+      'profile_page',
       'Home', 'Campaigns', 'Courses', 'DaanTop', 'DaanBottom', 'Membership'
     ],
     default: 'home_top'
@@ -33,7 +38,14 @@ const bannerSchema = new mongoose.Schema({
   subscriptionPlan: { type: String, default: 'Standard' },
   startDate: { type: Date, default: null },
   endDate: { type: Date, default: null },
-  displayOrder: { type: Number, default: 0 }
+  displayOrder: { type: Number, default: 0 },
+  source: { type: String, enum: ['admin', 'support_request'], default: 'admin' },
+  bannerFor: { type: String, default: '' },
+  campaignId: { type: mongoose.Schema.Types.ObjectId, ref: 'Campaign', default: null },
+  ngoId: { type: mongoose.Schema.Types.ObjectId, ref: 'NGO', default: null },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  supportId: { type: mongoose.Schema.Types.ObjectId, ref: 'BannerSupportSubscription', default: null },
+  bannerRequestId: { type: mongoose.Schema.Types.ObjectId, ref: 'BannerRequest', default: null }
 }, { timestamps: true });
 
 module.exports = mongoose.model('Banner', bannerSchema);

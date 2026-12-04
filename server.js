@@ -257,6 +257,14 @@ app.use('/api/admin/posts', authMiddleware, postRoutes);
 app.use('/api/admin/categories', authMiddleware, categoryRoutes);
 app.use('/api/admin/banners', bannerRoutes);
 app.use('/api/banners', bannerRoutes);
+
+// Banner Support Plans, Purchases & Banner Approval Requests
+const bannerSupportRoutes = require('./routes/bannerSupport');
+const adminBannerSupportRoutes = require('./routes/admin/bannerSupport');
+app.use('/api/banner-support', authMiddleware, bannerSupportRoutes);
+app.use('/api/donor/banner-support', authMiddleware, bannerSupportRoutes);
+app.use('/api/ngo/banner-support', authMiddleware, bannerSupportRoutes);
+app.use('/api/admin/banner-support', authMiddleware, adminBannerSupportRoutes);
 app.use('/api/admin/news', authMiddleware, newsRoutes);
 app.use('/api/news', require('./routes/admin/news'));
 app.use('/api/donor/news', require('./routes/admin/news'));

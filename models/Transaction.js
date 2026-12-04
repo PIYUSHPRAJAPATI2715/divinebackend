@@ -2,14 +2,14 @@ const mongoose = require('mongoose');
 
 const transactionSchema = new mongoose.Schema({
   transactionId: { type: String, required: true, unique: true },
-  type: { type: String, enum: ['Donation', 'Course', 'Seminar', 'Wallet Top-up', 'Wallet Payment'], default: 'Donation' },
+  type: { type: String, enum: ['Donation', 'Course', 'Seminar', 'Wallet Top-up', 'Wallet Payment', 'Banner Support'], default: 'Donation' },
   user: { type: String, required: true },
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   mobile: { type: String, default: '' },
   email: { type: String, default: '' },
   donorType: { type: String, enum: ['Individual', 'Corporate', 'NGO'], default: 'Individual' },
   recipient: { type: String, default: '' },
-  recipientType: { type: String, enum: ['Campaign', 'NGO', 'Daan Seva'], default: 'Campaign' },
+  recipientType: { type: String, enum: ['Campaign', 'NGO', 'Daan Seva', 'Banner Support'], default: 'Campaign' },
   campaignId: { type: mongoose.Schema.Types.ObjectId, ref: 'Campaign', default: null },
   ngoId: { type: mongoose.Schema.Types.ObjectId, ref: 'NGO', default: null },
   fundCategory: { type: String, default: '' },

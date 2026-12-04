@@ -72,6 +72,46 @@ const LOCATION_METADATA = {
     position: 'Bottom',
     description: 'Banner at bottom section of Campaign Detail Page',
     path: 'Campaign Detail Page -> Bottom Section'
+  },
+  'campaigns_page': {
+    id: 'campaigns_page',
+    name: 'Campaigns Page',
+    page: 'Campaigns Page',
+    position: 'Top',
+    description: 'Promoted banner at top of Campaigns Page',
+    path: 'Bottom Nav -> Campaigns Page'
+  },
+  'fundraisers_page': {
+    id: 'fundraisers_page',
+    name: 'Fundraisers Page',
+    page: 'Fundraisers Page',
+    position: 'Top',
+    description: 'Promoted banner on Fundraisers Page',
+    path: 'Fundraisers Page -> Top Section'
+  },
+  'ngos_page': {
+    id: 'ngos_page',
+    name: 'NGOs Page',
+    page: 'NGOs Page',
+    position: 'Top',
+    description: 'Promoted banner on NGOs Page',
+    path: 'NGOs Page -> Top Section'
+  },
+  'discover_page': {
+    id: 'discover_page',
+    name: 'Discover Page',
+    page: 'Discover Page',
+    position: 'Top',
+    description: 'Promoted banner on Discover Page',
+    path: 'Discover Page -> Top Section'
+  },
+  'profile_page': {
+    id: 'profile_page',
+    name: 'Profile Page',
+    page: 'Profile Page',
+    position: 'Top',
+    description: 'Promoted banner on Profile Page',
+    path: 'Profile Page -> Top Section'
   }
 };
 
@@ -80,13 +120,17 @@ const normalizeLocation = (locStr) => {
   if (!locStr) return 'home_top';
   const clean = String(locStr).toLowerCase().trim().replace(/[-\s]/g, '_');
   if (LOCATION_METADATA[clean]) return clean;
-  if (clean === 'home' || clean === 'hometop') return 'home_top';
+  if (clean === 'home' || clean === 'hometop' || clean === 'home_screen' || clean === 'home_screen_top') return 'home_top';
   if (clean === 'homebottom') return 'home_bottom';
   if (clean === 'donatehometop' || clean === 'donate_top' || clean === 'donate') return 'donate_home_top';
+  if (clean === 'fundraisers') return 'fundraisers_page';
   if (clean === 'daantop' || clean === 'daan_top') return 'daan_category_top';
+  if (clean === 'discover') return 'discover_page';
   if (clean === 'daanbottom' || clean === 'daan_bottom') return 'daan_category_bottom';
-  if (clean === 'campaigns' || clean === 'campaign_list' || clean === 'campaignlist') return 'campaign_list_top';
+  if (clean === 'campaigns' || clean === 'campaign_list' || clean === 'campaignlist') return 'campaigns_page';
+  if (clean === 'ngos') return 'ngos_page';
   if (clean === 'following' || clean === 'followinglist') return 'following_list_top';
+  if (clean === 'profile') return 'profile_page';
   if (clean === 'campaign_details' || clean === 'campaigndetails') return 'campaign_details_bottom';
   return 'home_top';
 };
@@ -96,25 +140,28 @@ const getScreenBannerLocations = (screenInput) => {
   const clean = String(screenInput || '').toLowerCase().trim().replace(/[-\s]/g, '_');
   
   if (clean === 'home' || clean === 'homepage' || clean === 'main') {
-    return { screen: 'home', page: 'Home Page', topKey: 'home_top', bottomKey: 'home_bottom' };
+    return { screen: 'home', page: 'Home Page', topKey: 'home_top', bottomKey: 'home_bottom', extraTopKeys: [] };
   }
-  if (clean === 'donate' || clean === 'donate_home' || clean === 'donatehome') {
-    return { screen: 'donate', page: 'Donate Home Page', topKey: 'donate_home_top', bottomKey: '' };
+  if (clean === 'donate' || clean === 'donate_home' || clean === 'donatehome' || clean === 'fundraisers' || clean === 'fundraisers_page') {
+    return { screen: 'fundraisers', page: 'Fundraisers Page', topKey: 'fundraisers_page', bottomKey: '', extraTopKeys: ['donate_home_top'] };
   }
-  if (clean === 'daan_category' || clean === 'daan' || clean === 'daancategory' || clean === 'category') {
-    return { screen: 'daan_category', page: 'Select Daan Category', topKey: 'daan_category_top', bottomKey: 'daan_category_bottom' };
+  if (clean === 'daan_category' || clean === 'daan' || clean === 'daancategory' || clean === 'category' || clean === 'discover' || clean === 'discover_page') {
+    return { screen: 'discover', page: 'Discover / Daan Category', topKey: 'discover_page', bottomKey: 'daan_category_bottom', extraTopKeys: ['daan_category_top'] };
   }
-  if (clean === 'campaign_list' || clean === 'campaigns' || clean === 'campaignlist') {
-    return { screen: 'campaign_list', page: 'Campaign List Page', topKey: 'campaign_list_top', bottomKey: '' };
+  if (clean === 'campaign_list' || clean === 'campaigns' || clean === 'campaignlist' || clean === 'campaigns_page') {
+    return { screen: 'campaigns', page: 'Campaigns Page', topKey: 'campaigns_page', bottomKey: '', extraTopKeys: ['campaign_list_top'] };
   }
-  if (clean === 'following_list' || clean === 'following' || clean === 'followinglist') {
-    return { screen: 'following_list', page: 'Following List Page', topKey: 'following_list_top', bottomKey: '' };
+  if (clean === 'following_list' || clean === 'following' || clean === 'followinglist' || clean === 'ngos' || clean === 'ngos_page') {
+    return { screen: 'ngos', page: 'NGOs Page', topKey: 'ngos_page', bottomKey: '', extraTopKeys: ['following_list_top'] };
+  }
+  if (clean === 'profile' || clean === 'profile_page') {
+    return { screen: 'profile', page: 'Profile Page', topKey: 'profile_page', bottomKey: '', extraTopKeys: [] };
   }
   if (clean === 'campaign_details' || clean === 'campaign_detail' || clean === 'campaigndetails') {
-    return { screen: 'campaign_details', page: 'Campaign Details Page', topKey: '', bottomKey: 'campaign_details_bottom' };
+    return { screen: 'campaign_details', page: 'Campaign Details Page', topKey: '', bottomKey: 'campaign_details_bottom', extraTopKeys: [] };
   }
 
-  return { screen: 'home', page: 'Home Page', topKey: 'home_top', bottomKey: 'home_bottom' };
+  return { screen: 'home', page: 'Home Page', topKey: 'home_top', bottomKey: 'home_bottom', extraTopKeys: [] };
 };
 
 // Helper: Save Base64 file upload (Images or Videos)
@@ -245,7 +292,8 @@ router.get('/screen/:screenName', async (req, res) => {
       .map(b => enrichBanner(b, req))
       .filter(b => b.status === 'Active' && b.timelineStatus === 'Live');
 
-    const topBanners = screenInfo.topKey ? enriched.filter(b => b.location === screenInfo.topKey) : [];
+    const allowedTopKeys = [screenInfo.topKey, ...(screenInfo.extraTopKeys || [])].filter(Boolean);
+    const topBanners = allowedTopKeys.length > 0 ? enriched.filter(b => allowedTopKeys.includes(b.location)) : [];
     const bottomBanners = screenInfo.bottomKey ? enriched.filter(b => b.location === screenInfo.bottomKey) : [];
 
     const topBanner = topBanners.length > 0 ? topBanners[0] : null;
@@ -291,12 +339,13 @@ router.get('/screens', async (req, res) => {
       .map(b => enrichBanner(b, req))
       .filter(b => b.status === 'Active' && b.timelineStatus === 'Live');
 
-    const screenKeys = ['home', 'donate', 'daan_category', 'campaign_list', 'following_list', 'campaign_details'];
+    const screenKeys = ['home', 'donate', 'daan_category', 'campaign_list', 'following_list', 'campaign_details', 'campaigns', 'fundraisers', 'ngos', 'discover', 'profile'];
     const screenMap = {};
 
     screenKeys.forEach(sName => {
       const info = getScreenBannerLocations(sName);
-      const topBanners = info.topKey ? enriched.filter(b => b.location === info.topKey) : [];
+      const allowedTop = [info.topKey, ...(info.extraTopKeys || [])].filter(Boolean);
+      const topBanners = allowedTop.length > 0 ? enriched.filter(b => allowedTop.includes(b.location)) : [];
       const bottomBanners = info.bottomKey ? enriched.filter(b => b.location === info.bottomKey) : [];
       screenMap[sName] = {
         screen: info.screen,
@@ -328,7 +377,8 @@ router.get('/', async (req, res) => {
         .map(b => enrichBanner(b, req))
         .filter(b => b.status === 'Active' && b.timelineStatus === 'Live');
 
-      const topBanners = screenInfo.topKey ? enriched.filter(b => b.location === screenInfo.topKey) : [];
+      const allowedTop = [screenInfo.topKey, ...(screenInfo.extraTopKeys || [])].filter(Boolean);
+      const topBanners = allowedTop.length > 0 ? enriched.filter(b => allowedTop.includes(b.location)) : [];
       const bottomBanners = screenInfo.bottomKey ? enriched.filter(b => b.location === screenInfo.bottomKey) : [];
 
       return res.json({
@@ -541,4 +591,5 @@ router.get('/:idOrLocation', async (req, res, next) => {
   }
 });
 
+router.invalidateBannerCache = invalidateBannerCache;
 module.exports = router;
