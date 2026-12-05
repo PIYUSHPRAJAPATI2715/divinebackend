@@ -161,21 +161,27 @@ router.get('/categories', async (req, res) => {
     const [categories, topBanners, bottomBanners] = await Promise.all([
       DanCategory.find({ status: 'Active' }).populate('ngoId', 'name logo').lean(),
       Banner.find({
-        placement: { $in: ['DaanTop', 'daan_category_top', 'discover_page'] },
+        $or: [
+          { placement: { $in: ['DaanTop', 'daan_category_top', 'discover_page'] } },
+          { location: { $in: ['DaanTop', 'daan_category_top', 'discover_page'] } }
+        ],
         status: 'Active',
         $and: [
           { $or: [{ startDate: null }, { startDate: { $lte: nowDate } }] },
           { $or: [{ endDate: null }, { endDate: { $gte: nowDate } }] }
         ]
-      }, { _id: 1, title: 1, imageUrl: 1, mediaUrl: 1, linkUrl: 1, targetRoute: 1, placement: 1, campaignId: 1, ngoId: 1 }).lean(),
+      }, { _id: 1, title: 1, imageUrl: 1, mediaUrl: 1, linkUrl: 1, targetRoute: 1, placement: 1, location: 1, campaignId: 1, ngoId: 1 }).sort({ displayOrder: 1, createdAt: -1 }).lean(),
       Banner.find({
-        placement: { $in: ['DaanBottom', 'daan_category_bottom'] },
+        $or: [
+          { placement: { $in: ['DaanBottom', 'daan_category_bottom'] } },
+          { location: { $in: ['DaanBottom', 'daan_category_bottom'] } }
+        ],
         status: 'Active',
         $and: [
           { $or: [{ startDate: null }, { startDate: { $lte: nowDate } }] },
           { $or: [{ endDate: null }, { endDate: { $gte: nowDate } }] }
         ]
-      }, { _id: 1, title: 1, imageUrl: 1, mediaUrl: 1, linkUrl: 1, targetRoute: 1, placement: 1 }).lean()
+      }, { _id: 1, title: 1, imageUrl: 1, mediaUrl: 1, linkUrl: 1, targetRoute: 1, placement: 1, location: 1 }).sort({ displayOrder: 1, createdAt: -1 }).lean()
     ]);
     
     const responsePayload = { 
@@ -1034,4 +1040,5 @@ router.post('/cart/checkout', requireAuth, async (req, res) => {
   }
 });
 
+router.invalidateDanCache = invalidateDanCache;
 module.exports = router;

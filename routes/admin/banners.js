@@ -1,4 +1,5 @@
 const router = require('express').Router();
+const mongoose = require('mongoose');
 const Banner = require('../../models/Banner');
 const path = require('path');
 const fs = require('fs');
@@ -118,46 +119,65 @@ const LOCATION_METADATA = {
 // Legacy placement mapping helper
 const normalizeLocation = (locStr) => {
   if (!locStr) return 'home_top';
-  const clean = String(locStr).toLowerCase().trim().replace(/[-\s]/g, '_');
+  const clean = String(locStr).toLowerCase().trim().replace(/[()]/g, '').replace(/[-\s]+/g, '_');
   if (LOCATION_METADATA[clean]) return clean;
-  if (clean === 'home' || clean === 'hometop' || clean === 'home_screen' || clean === 'home_screen_top') return 'home_top';
-  if (clean === 'homebottom') return 'home_bottom';
-  if (clean === 'donatehometop' || clean === 'donate_top' || clean === 'donate') return 'donate_home_top';
-  if (clean === 'fundraisers') return 'fundraisers_page';
-  if (clean === 'daantop' || clean === 'daan_top') return 'daan_category_top';
-  if (clean === 'discover') return 'discover_page';
+  if (clean === 'home' || clean === 'hometop' || clean === 'home_screen' || clean === 'home_screen_top' || clean === 'home_screen_top_banner' || clean === 'home_page') return 'home_top';
+  if (clean === 'homebottom' || clean === 'home_page_2_bottom') return 'home_bottom';
+  if (clean === 'donatehometop' || clean === 'donate_top' || clean === 'donate' || clean === 'donate_home' || clean === 'donate_home_page') return 'donate_home_top';
+  if (clean === 'fundraisers' || clean === 'fundraisers_page') return 'fundraisers_page';
+  if (clean === 'daantop' || clean === 'daan_top' || clean === 'daan_category' || clean === 'daan_category_page') return 'daan_category_top';
+  if (clean === 'discover' || clean === 'discover_page') return 'discover_page';
   if (clean === 'daanbottom' || clean === 'daan_bottom') return 'daan_category_bottom';
-  if (clean === 'campaigns' || clean === 'campaign_list' || clean === 'campaignlist') return 'campaigns_page';
-  if (clean === 'ngos') return 'ngos_page';
-  if (clean === 'following' || clean === 'followinglist') return 'following_list_top';
-  if (clean === 'profile') return 'profile_page';
-  if (clean === 'campaign_details' || clean === 'campaigndetails') return 'campaign_details_bottom';
+  if (clean === 'campaigns' || clean === 'campaign_list' || clean === 'campaignlist' || clean === 'campaign_list_page' || clean === 'campaigns_page') return 'campaigns_page';
+  if (clean === 'ngos' || clean === 'ngos_page') return 'ngos_page';
+  if (clean === 'following' || clean === 'followinglist' || clean === 'following_list_page') return 'following_list_top';
+  if (clean === 'profile' || clean === 'profile_page') return 'profile_page';
+  if (clean === 'campaign_details' || clean === 'campaigndetails' || clean === 'campaign_details_page') return 'campaign_details_bottom';
   return 'home_top';
+};
+
+// Group equivalent location aliases so both old 8-slot keys and new 6-screen keys return matching banners
+const LOCATION_ALIAS_GROUPS = [
+  ['home_top'],
+  ['home_bottom'],
+  ['campaigns_page', 'campaign_list_top'],
+  ['fundraisers_page', 'donate_home_top'],
+  ['ngos_page', 'following_list_top'],
+  ['discover_page', 'daan_category_top'],
+  ['daan_category_bottom'],
+  ['campaign_details_bottom'],
+  ['profile_page']
+];
+
+const getEquivalentLocationKeys = (locKey) => {
+  const norm = normalizeLocation(locKey);
+  const group = LOCATION_ALIAS_GROUPS.find(g => g.includes(norm));
+  return group || [norm];
 };
 
 // Unified Screen Name Mapping Helper
 const getScreenBannerLocations = (screenInput) => {
-  const clean = String(screenInput || '').toLowerCase().trim().replace(/[-\s]/g, '_');
+  const clean = String(screenInput || '').toLowerCase().trim().replace(/[()]/g, '').replace(/[-\s]+/g, '_');
   
-  if (clean === 'home' || clean === 'homepage' || clean === 'main') {
+  if (clean === 'home' || clean === 'homepage' || clean === 'main' || clean === 'home_top' || clean === 'home_screen' || clean === 'home_screen_top_banner') {
     return { screen: 'home', page: 'Home Page', topKey: 'home_top', bottomKey: 'home_bottom', extraTopKeys: [] };
   }
-  if (clean === 'donate' || clean === 'donate_home' || clean === 'donatehome' || clean === 'fundraisers' || clean === 'fundraisers_page') {
+  if (clean === 'donate' || clean === 'donate_home' || clean === 'donatehome' || clean === 'donate_home_top' || clean === 'fundraisers' || clean === 'fundraisers_page') {
     return { screen: 'fundraisers', page: 'Fundraisers Page', topKey: 'fundraisers_page', bottomKey: '', extraTopKeys: ['donate_home_top'] };
   }
-  if (clean === 'daan_category' || clean === 'daan' || clean === 'daancategory' || clean === 'category' || clean === 'discover' || clean === 'discover_page') {
+  if (clean === 'daan_category' || clean === 'daan' || clean === 'daancategory' || clean === 'daan_category_top' || clean === 'category' || clean === 'discover' || clean === 'discover_page') {
     return { screen: 'discover', page: 'Discover / Daan Category', topKey: 'discover_page', bottomKey: 'daan_category_bottom', extraTopKeys: ['daan_category_top'] };
   }
-  if (clean === 'campaign_list' || clean === 'campaigns' || clean === 'campaignlist' || clean === 'campaigns_page') {
+  if (clean === 'campaign_list' || clean === 'campaigns' || clean === 'campaignlist' || clean === 'campaign_list_top' || clean === 'campaigns_page') {
     return { screen: 'campaigns', page: 'Campaigns Page', topKey: 'campaigns_page', bottomKey: '', extraTopKeys: ['campaign_list_top'] };
   }
-  if (clean === 'following_list' || clean === 'following' || clean === 'followinglist' || clean === 'ngos' || clean === 'ngos_page') {
+  if (clean === 'following_list' || clean === 'following' || clean === 'followinglist' || clean === 'following_list_top' || clean === 'ngos' || clean === 'ngos_page') {
     return { screen: 'ngos', page: 'NGOs Page', topKey: 'ngos_page', bottomKey: '', extraTopKeys: ['following_list_top'] };
   }
   if (clean === 'profile' || clean === 'profile_page') {
     return { screen: 'profile', page: 'Profile Page', topKey: 'profile_page', bottomKey: '', extraTopKeys: [] };
   }
-  if (clean === 'campaign_details' || clean === 'campaign_detail' || clean === 'campaigndetails') {
+  if (clean === 'campaign_details' || clean === 'campaign_detail' || clean === 'campaigndetails' || clean === 'campaign_details_bottom') {
     return { screen: 'campaign_details', page: 'Campaign Details Page', topKey: '', bottomKey: 'campaign_details_bottom', extraTopKeys: [] };
   }
 
@@ -261,7 +281,8 @@ router.get('/locations', async (req, res) => {
     const banners = await Banner.find({}, { location: 1, placement: 1, status: 1 }).lean();
     const locationsArray = Object.keys(LOCATION_METADATA).map(locKey => {
       const meta = LOCATION_METADATA[locKey];
-      const locBanners = banners.filter(b => normalizeLocation(b.location || b.placement) === locKey);
+      const equivKeys = getEquivalentLocationKeys(locKey);
+      const locBanners = banners.filter(b => equivKeys.includes(normalizeLocation(b.location || b.placement)));
       const activeCount = locBanners.filter(b => b.status === 'Active').length;
       return {
         ...meta,
@@ -403,8 +424,8 @@ router.get('/', async (req, res) => {
     let enriched = banners.map(b => enrichBanner(b, req));
 
     if (location) {
-      const targetLoc = normalizeLocation(location);
-      enriched = enriched.filter(b => b.location === targetLoc);
+      const equivKeys = getEquivalentLocationKeys(location);
+      enriched = enriched.filter(b => equivKeys.includes(b.location));
     } else if (page) {
       enriched = enriched.filter(b => b.page.toLowerCase().includes(page.toLowerCase()));
     }
@@ -424,10 +445,11 @@ router.get('/', async (req, res) => {
 router.get('/location/:locationKey', async (req, res) => {
   try {
     const locKey = normalizeLocation(req.params.locationKey);
+    const equivKeys = getEquivalentLocationKeys(locKey);
     const banners = await Banner.find().sort({ displayOrder: 1, createdAt: -1 });
     const enriched = banners
       .map(b => enrichBanner(b, req))
-      .filter(b => b.location === locKey && b.status === 'Active' && b.timelineStatus === 'Live');
+      .filter(b => equivKeys.includes(b.location) && b.status === 'Active' && b.timelineStatus === 'Live');
 
     const meta = LOCATION_METADATA[locKey] || LOCATION_METADATA['home_top'];
     res.json({
@@ -435,6 +457,7 @@ router.get('/location/:locationKey', async (req, res) => {
       location: locKey,
       meta,
       count: enriched.length,
+      topBanner: enriched[0] || null,
       data: enriched,
       banners: enriched
     });
@@ -561,31 +584,36 @@ router.get('/:idOrLocation', async (req, res, next) => {
     const param = req.params.idOrLocation;
     if (param === 'locations' || param === 'screens' || param === 'screen' || param === 'location') return next();
 
+    if (mongoose.Types.ObjectId.isValid(param) || param.startsWith('BNR-')) {
+      let banner = await Banner.findById(param).catch(() => null);
+      if (!banner) {
+        banner = await Banner.findOne({ bannerId: param });
+      }
+      if (banner) {
+        const enriched = enrichBanner(banner, req);
+        return res.json({ status: true, data: enriched, ...enriched });
+      }
+    }
+
     const normalized = normalizeLocation(param);
+    const equivKeys = getEquivalentLocationKeys(normalized);
     if (LOCATION_METADATA[normalized] || param.includes('_') || param.includes('-')) {
       const banners = await Banner.find().sort({ displayOrder: 1, createdAt: -1 });
       const enriched = banners
         .map(b => enrichBanner(b, req))
-        .filter(b => b.location === normalized && b.status === 'Active');
+        .filter(b => equivKeys.includes(b.location) && b.status === 'Active' && b.timelineStatus === 'Live');
 
       return res.json({
         status: true,
         location: normalized,
         count: enriched.length,
+        topBanner: enriched[0] || null,
         data: enriched,
         banners: enriched
       });
     }
 
-    let banner = await Banner.findById(param).catch(() => null);
-    if (!banner) {
-      banner = await Banner.findOne({ bannerId: param });
-    }
-    if (!banner) {
-      return res.status(404).json({ status: false, message: 'Banner not found' });
-    }
-    const enriched = enrichBanner(banner, req);
-    res.json({ status: true, data: enriched, ...enriched });
+    return res.status(404).json({ status: false, message: 'Banner not found' });
   } catch (err) {
     res.status(500).json({ status: false, message: err.message });
   }

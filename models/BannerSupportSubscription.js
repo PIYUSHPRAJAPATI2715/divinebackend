@@ -17,6 +17,7 @@ const bannerSupportSubscriptionSchema = new mongoose.Schema({
   totalRequestsAllowed: { type: Number, required: true },
   usedRequests: { type: Number, default: 0 },
   paymentMethod: { type: String, default: 'Wallet' },
+  gatewayRefId: { type: String, default: '' },
   paymentStatus: { type: String, enum: ['Success', 'Pending', 'Failed', 'Refunded'], default: 'Success' },
   startDate: { type: Date, required: true },
   endDate: { type: Date, required: true },

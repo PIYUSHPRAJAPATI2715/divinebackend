@@ -77,7 +77,7 @@ router.get('/', optionalAuth, async (req, res) => {
         { $or: [{ endDate: null }, { endDate: { $gte: nowDate } }] }
       ],
       status: 'Active'
-    });
+    }).sort({ displayOrder: 1, createdAt: -1 });
 
     // 4. Fetch ongoing active unexpired campaigns (status = 'Live', active, verified, unexpired)
     const campaigns = await Campaign.find(getActiveCampaignsQuery()).sort({ createdAt: -1 });
@@ -310,10 +310,19 @@ const DanDonation = require('../models/DanDonation');
         totalDonateAmount: userTotalDonateAmount,
         platformTotalDonateAmount,
         banners: banners.map(b => ({
+          _id: b._id,
           bannerId: b.bannerId,
           title: b.title,
+          subtitle: b.subtitle || '',
+          mediaType: b.mediaType || 'image',
           imageUrl: b.imageUrl,
-          linkUrl: b.linkUrl
+          mediaUrl: b.mediaUrl || b.imageUrl,
+          linkUrl: b.linkUrl || b.targetRoute || '',
+          targetRoute: b.targetRoute || b.linkUrl || '',
+          location: b.location || 'home_top',
+          bannerFor: b.bannerFor || '',
+          campaignId: b.campaignId || null,
+          ngoId: b.ngoId || null
         })),
         categories: categories.map(c => ({
           categoryId: c.categoryId,

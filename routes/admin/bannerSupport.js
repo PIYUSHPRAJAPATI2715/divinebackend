@@ -335,6 +335,10 @@ const handleApproveRequest = async (req, res) => {
     if (typeof adminBannerRoutes.invalidateBannerCache === 'function') {
       adminBannerRoutes.invalidateBannerCache();
     }
+    try {
+      const danRoutes = require('../dan');
+      if (typeof danRoutes.invalidateDanCache === 'function') danRoutes.invalidateDanCache();
+    } catch (e) {}
 
     try {
       await createAndSendNotification({
@@ -387,6 +391,10 @@ const handleRejectRequest = async (req, res) => {
       if (typeof adminBannerRoutes.invalidateBannerCache === 'function') {
         adminBannerRoutes.invalidateBannerCache();
       }
+      try {
+        const danRoutes = require('../dan');
+        if (typeof danRoutes.invalidateDanCache === 'function') danRoutes.invalidateDanCache();
+      } catch (e) {}
     }
 
     // Refund the 1 banner request quota back to support plan if rejecting from Pending Approval

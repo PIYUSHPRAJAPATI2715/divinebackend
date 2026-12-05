@@ -173,23 +173,40 @@ router.get('/summary', async (req, res) => {
   }
 });
 
-// 3. POST /purchase (or /buy, /subscribe, /pay) — Deduct from Wallet & Activate Support
+// 3. POST /purchase (or /buy, /subscribe, /pay) — Supports both Wallet & Payment Gateway (Razorpay/UPI/Card/Online)
 const handlePurchaseSupport = async (req, res) => {
   try {
     await ensureDefaultSupportPlans();
     const user = await requireLoggedInUser(req);
     if (!user) return res.status(401).json({ status: false, message: 'Authentication required' });
 
-    const { planId, planCode, paymentMethod = 'Wallet', startImmediately = false } = req.body;
+    const {
+      planId,
+      planCode,
+      paymentMethod,
+      paymentMode,
+      paymentType,
+      gatewayRefId,
+      razorpayPaymentId,
+      paymentId,
+      gatewayTransactionId,
+      startImmediately = false
+    } = req.body;
+
     const plan = await findPlanByAnyId(planId || planCode);
     if (!plan || !plan.isActive) {
       return res.status(404).json({ status: false, message: 'Selected support option not found or inactive' });
     }
 
+    const rawPaymentMethod = String(paymentMethod || paymentMode || paymentType || 'Wallet').trim();
+    const pmLower = rawPaymentMethod.toLowerCase();
+    const isWalletPayment = pmLower === 'wallet' || pmLower === 'divine wallet' || pmLower === 'wallet_balance';
+    const resolvedGatewayRefId = String(gatewayRefId || razorpayPaymentId || paymentId || gatewayTransactionId || '').trim();
+
     const walletBalance = Number(user.walletBalance || 0);
     const planAmount = Number(plan.amount);
 
-    if (walletBalance < planAmount) {
+    if (isWalletPayment && walletBalance < planAmount) {
       return res.status(400).json({
         status: false,
         code: 'INSUFFICIENT_WALLET_BALANCE',
@@ -202,9 +219,11 @@ const handlePurchaseSupport = async (req, res) => {
 
     await syncSubscriptionsAndRequests({ userId: user._id });
 
-    // Deduct from main Wallet Balance
-    user.walletBalance = walletBalance - planAmount;
-    await user.save();
+    // Deduct from main Wallet Balance ONLY when paying via Wallet (never for Payment Gateway)
+    if (isWalletPayment) {
+      user.walletBalance = walletBalance - planAmount;
+      await user.save();
+    }
 
     const { startDate, endDate, status } = await calculateScheduleDates(
       user._id,
@@ -232,7 +251,8 @@ const handlePurchaseSupport = async (req, res) => {
       durationDays: plan.durationDays,
       totalRequestsAllowed: plan.bannerRequestLimit,
       usedRequests: 0,
-      paymentMethod: paymentMethod || 'Wallet',
+      paymentMethod: rawPaymentMethod || 'Wallet',
+      gatewayRefId: resolvedGatewayRefId,
       paymentStatus: 'Success',
       startDate,
       endDate,
@@ -240,7 +260,7 @@ const handlePurchaseSupport = async (req, res) => {
     });
     await subscription.save();
 
-    // Log Transaction in global Transaction ledger
+    // Log Transaction in global Transaction ledger with accurate payment method
     const donorTypeMap = { corporate: 'Corporate', ngo: 'NGO' };
     const tx = new Transaction({
       transactionId,
@@ -254,10 +274,11 @@ const handlePurchaseSupport = async (req, res) => {
       recipientType: 'Banner Support',
       item: `${plan.name} (${plan.durationDays} Days, ${plan.bannerRequestLimit} Banner Request${plan.bannerRequestLimit > 1 ? 's' : ''})`,
       amount: planAmount,
-      paymentMethod: 'Wallet',
+      paymentMethod: rawPaymentMethod || 'Wallet',
+      gatewayRefId: resolvedGatewayRefId,
       status: 'Success',
       date: new Date(),
-      notes: `Support ID: ${supportId}`
+      notes: `Support ID: ${supportId} | Method: ${rawPaymentMethod}`
     });
     await tx.save();
 
@@ -265,7 +286,7 @@ const handlePurchaseSupport = async (req, res) => {
       await createAndSendNotification({
         userId: user._id,
         title: 'Support Successful! 🎉',
-        body: `Your ${plan.name} (₹${planAmount.toLocaleString('en-IN')}) has been ${status === 'Upcoming' ? 'scheduled' : 'activated'} with ${plan.bannerRequestLimit} Banner Request(s).`,
+        body: `Your ${plan.name} (₹${planAmount.toLocaleString('en-IN')}) via ${rawPaymentMethod} has been ${status === 'Upcoming' ? 'scheduled' : 'activated'} with ${plan.bannerRequestLimit} Banner Request(s).`,
         type: 'banner_support',
         screen: 'banner_support',
         dataId: String(subscription._id)
@@ -286,7 +307,9 @@ const handlePurchaseSupport = async (req, res) => {
         amountPaid: planAmount,
         amountPaidFormatted: `₹${planAmount.toLocaleString('en-IN')}`,
         transactionIdDisplay: `#${transactionId}`,
-        remainingWalletBalance: user.walletBalance
+        paymentMethod: rawPaymentMethod,
+        walletDeducted: isWalletPayment ? planAmount : 0,
+        remainingWalletBalance: Number(user.walletBalance || 0)
       }
     });
   } catch (err) {
