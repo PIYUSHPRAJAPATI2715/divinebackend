@@ -182,9 +182,7 @@ async function ensureDefaultSupportPlans() {
 
 function computeSubscriptionStatus(sub, now = new Date()) {
   if (sub.status === 'Cancelled' || sub.paymentStatus === 'Refunded') return 'Cancelled';
-  const start = new Date(sub.startDate);
   const end = new Date(sub.endDate);
-  if (now < start) return 'Upcoming';
   if (now > end) return 'Expired';
   return 'Active';
 }
@@ -224,6 +222,7 @@ function formatSubscription(sub) {
   const totalAllowed = Number(obj.totalRequestsAllowed) || 0;
   const used = Number(obj.usedRequests) || 0;
   const remaining = Math.max(0, totalAllowed - used);
+  const validTill = formatDateDDMMMYYYY(obj.endDate);
 
   return {
     ...obj,
@@ -233,8 +232,8 @@ function formatSubscription(sub) {
     remainingRequests: remaining,
     requestsSummary: `${used} / ${totalAllowed}`,
     remainingSummary: `${remaining} of ${totalAllowed}`,
-    validFromFormatted: formatDateDDMMMYYYY(obj.startDate),
-    validTillFormatted: formatDateDDMMMYYYY(obj.endDate),
+    validTillFormatted: validTill,
+    validityText: `Valid till: ${validTill}`,
     validityRangeFormatted: formatDateRange(obj.startDate, obj.endDate),
     canCreateRequest: status !== 'Expired' && status !== 'Cancelled' && remaining > 0
   };
@@ -255,7 +254,6 @@ function formatBannerRequest(reqDoc) {
     location: loc.id,
     locationLabel: obj.locationLabel || loc.label,
     requestedAtFormatted: formatDateDDMMMYYYY(obj.createdAt),
-    validFromFormatted: formatDateDDMMMYYYY(obj.startDate),
     validTillFormatted: formatDateDDMMMYYYY(obj.endDate),
     validityRangeFormatted: formatDateRange(obj.startDate, obj.endDate)
   };

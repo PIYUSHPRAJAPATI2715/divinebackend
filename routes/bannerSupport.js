@@ -96,34 +96,11 @@ const findPlanByAnyId = async (identifier) => {
   });
 };
 
-// Helper to calculate scheduled start/end dates when purchasing a plan
-const calculateScheduleDates = async (userId, plan, startImmediately = false) => {
-  const now = new Date();
-  let startDate = now;
-  let willQueueAsUpcoming = false;
-
-  if (!startImmediately) {
-    // Check if user already has an Active or Upcoming support of this SAME plan
-    const existingSamePlan = await BannerSupportSubscription.find({
-      userId,
-      planCode: plan.planId,
-      paymentStatus: 'Success',
-      status: { $in: ['Active', 'Upcoming'] },
-      endDate: { $gt: now }
-    }).sort({ endDate: -1 }).limit(1);
-
-    if (existingSamePlan.length > 0) {
-      const latestEnd = new Date(existingSamePlan[0].endDate);
-      // Queue to start the day right after existing same-plan ends
-      startDate = new Date(latestEnd.getTime() + 24 * 60 * 60 * 1000);
-      startDate.setHours(0, 0, 0, 0);
-      willQueueAsUpcoming = true;
-    }
-  }
-
+// Helper to calculate immediate start/end dates when purchasing a plan (always immediately Active)
+const calculateScheduleDates = async (userId, plan) => {
+  const startDate = new Date();
   const endDate = new Date(startDate.getTime() + Number(plan.durationDays) * 24 * 60 * 60 * 1000);
-  const status = willQueueAsUpcoming && startDate > now ? 'Upcoming' : 'Active';
-  return { startDate, endDate, status, willQueueAsUpcoming };
+  return { startDate, endDate, status: 'Active' };
 };
 
 // 2. GET /summary — Support Summary before confirming payment
@@ -133,14 +110,14 @@ router.get('/summary', async (req, res) => {
     const user = await requireLoggedInUser(req);
     if (!user) return res.status(401).json({ status: false, message: 'Authentication required' });
 
-    const { planId, startImmediately } = req.query;
+    const { planId } = req.query;
     const plan = await findPlanByAnyId(planId);
     if (!plan || !plan.isActive) {
       return res.status(404).json({ status: false, message: 'Support plan not found or inactive' });
     }
 
     await syncSubscriptionsAndRequests({ userId: user._id });
-    const schedule = await calculateScheduleDates(user._id, plan, startImmediately === 'true');
+    const schedule = await calculateScheduleDates(user._id, plan);
     const walletBalance = Number(user.walletBalance || 0);
     const hasSufficientBalance = walletBalance >= Number(plan.amount);
 
@@ -160,11 +137,9 @@ router.get('/summary', async (req, res) => {
         availableBalance: walletBalance,
         hasSufficientBalance,
         shortfall: hasSufficientBalance ? 0 : Number(plan.amount) - walletBalance,
-        scheduledStatus: schedule.status,
-        willQueueAsUpcoming: schedule.willQueueAsUpcoming,
+        scheduledStatus: 'Active',
         startDate: schedule.startDate,
         endDate: schedule.endDate,
-        validFromFormatted: formatDateDDMMMYYYY(schedule.startDate),
         validTillFormatted: formatDateDDMMMYYYY(schedule.endDate)
       }
     });
@@ -225,11 +200,7 @@ const handlePurchaseSupport = async (req, res) => {
       await user.save();
     }
 
-    const { startDate, endDate, status } = await calculateScheduleDates(
-      user._id,
-      plan,
-      Boolean(startImmediately)
-    );
+    const { startDate, endDate, status } = await calculateScheduleDates(user._id, plan);
 
     const ts = Date.now().toString();
     const supportId = `SUP-${ts.slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
@@ -286,7 +257,7 @@ const handlePurchaseSupport = async (req, res) => {
       await createAndSendNotification({
         userId: user._id,
         title: 'Support Successful! 🎉',
-        body: `Your ${plan.name} (₹${planAmount.toLocaleString('en-IN')}) via ${rawPaymentMethod} has been ${status === 'Upcoming' ? 'scheduled' : 'activated'} with ${plan.bannerRequestLimit} Banner Request(s).`,
+        body: `Your ${plan.name} (₹${planAmount.toLocaleString('en-IN')}) via ${rawPaymentMethod} has been activated with ${plan.bannerRequestLimit} Banner Request(s).`,
         type: 'banner_support',
         screen: 'banner_support',
         dataId: String(subscription._id)
@@ -322,7 +293,7 @@ router.post('/buy', handlePurchaseSupport);
 router.post('/subscribe', handlePurchaseSupport);
 router.post('/pay', handlePurchaseSupport);
 
-// 4. GET /my-supports (or /supports) — List user's supports with All / Active / Upcoming / Expired tabs
+// 4. GET /my-supports (or /supports) — List user's supports with All / Active / Expired tabs
 const handleGetMySupports = async (req, res) => {
   try {
     const user = await requireLoggedInUser(req);
@@ -337,7 +308,6 @@ const handleGetMySupports = async (req, res) => {
     const counts = {
       all: formatted.length,
       active: formatted.filter(s => s.status === 'Active').length,
-      upcoming: formatted.filter(s => s.status === 'Upcoming').length,
       expired: formatted.filter(s => s.status === 'Expired').length
     };
 
@@ -345,8 +315,6 @@ const handleGetMySupports = async (req, res) => {
     let filtered = formatted;
     if (filterStatus === 'active') {
       filtered = formatted.filter(s => s.status === 'Active');
-    } else if (filterStatus === 'upcoming') {
-      filtered = formatted.filter(s => s.status === 'Upcoming');
     } else if (filterStatus === 'expired') {
       filtered = formatted.filter(s => s.status === 'Expired');
     }
@@ -376,8 +344,8 @@ router.get('/available-supports', async (req, res) => {
 
     const subs = await BannerSupportSubscription.find({
       userId: user._id,
-      status: { $in: ['Active', 'Upcoming'] }
-    }).sort({ status: 1, startDate: 1 });
+      status: 'Active'
+    }).sort({ endDate: 1 });
 
     const eligible = subs
       .map(formatSubscription)
@@ -508,12 +476,12 @@ const handleCreateBannerRequest = async (req, res) => {
         support = await BannerSupportSubscription.findOne({ supportId, userId: user._id });
       }
     } else {
-      // Fallback: pick first eligible active/upcoming support
+      // Fallback: pick first eligible active support
       await syncSubscriptionsAndRequests({ userId: user._id });
       const candidates = await BannerSupportSubscription.find({
         userId: user._id,
-        status: { $in: ['Active', 'Upcoming'] }
-      }).sort({ startDate: 1 });
+        status: 'Active'
+      }).sort({ endDate: 1 });
       support = candidates.find(s => (s.totalRequestsAllowed - s.usedRequests) > 0) || null;
     }
 

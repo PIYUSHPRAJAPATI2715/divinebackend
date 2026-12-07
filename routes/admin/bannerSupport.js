@@ -143,7 +143,6 @@ router.get('/supports', async (req, res) => {
       totalSupports: formatted.length,
       totalRevenue: formatted.reduce((s, x) => s + (Number(x.amount) || 0), 0),
       activeCount: formatted.filter(s => s.status === 'Active').length,
-      upcomingCount: formatted.filter(s => s.status === 'Upcoming').length,
       expiredCount: formatted.filter(s => s.status === 'Expired').length
     };
 
