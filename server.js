@@ -265,6 +265,14 @@ app.use('/api/banner-support', authMiddleware, bannerSupportRoutes);
 app.use('/api/donor/banner-support', authMiddleware, bannerSupportRoutes);
 app.use('/api/ngo/banner-support', authMiddleware, bannerSupportRoutes);
 app.use('/api/admin/banner-support', authMiddleware, adminBannerSupportRoutes);
+
+// Withdrawal Requests, NGO Fund Summary & Bank Account Management
+const withdrawalRoutes = require('./routes/withdrawals');
+const adminWithdrawalRoutes = require('./routes/admin/withdrawals');
+app.use('/api/withdrawals', authMiddleware, withdrawalRoutes);
+app.use('/api/ngo/withdrawals', authMiddleware, withdrawalRoutes);
+app.use('/api/donor/withdrawals', authMiddleware, withdrawalRoutes);
+app.use('/api/admin/withdrawals', authMiddleware, adminWithdrawalRoutes);
 app.use('/api/admin/news', authMiddleware, newsRoutes);
 app.use('/api/news', require('./routes/admin/news'));
 app.use('/api/donor/news', require('./routes/admin/news'));

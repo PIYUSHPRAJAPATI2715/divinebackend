@@ -14,6 +14,7 @@ const { syncExpiredCampaigns, calculateDaysLeft, isCampaignExpired } = require('
 const { getAllFollowersForEntity, formatFollowerItem } = require('../utils/followers');
 const { calculateNgoDynamicRating } = require('../utils/rating');
 const { ensurePermanentDocUrl, normalizeDocSync, getBaseUrl } = require('../utils/uploadHelper');
+const { computeCampaignWithdrawalMetrics } = require('../utils/withdrawalHelper');
 
 // Helper to get or create NGO profile connected to logged-in User
 const getOrCreateNGOProfile = async (req) => {
@@ -554,7 +555,7 @@ router.get('/campaigns', async (req, res) => {
     const query = userId ? { $or: [{ ngoId: ngo._id }, { userId }] } : { ngoId: ngo._id };
     const campaigns = await Campaign.find(query).sort({ createdAt: -1 });
     const activeCampaigns = campaigns.filter(c => !(c.isDeactivated === true && c.deactivationMarkedAsRead === true));
-    const enriched = activeCampaigns.map(c => {
+    const enriched = await Promise.all(activeCampaigns.map(async c => {
       const now = new Date();
       const isExpired = isCampaignExpired(c, now);
       const days = calculateDaysLeft(c, now);
@@ -594,8 +595,17 @@ router.get('/campaigns', async (req, res) => {
       obj.daysLeft = days;
       obj.donorsCount = obj.donorsCount || 0;
       obj.imageUrl = obj.imageUrl || (obj.images && obj.images.length > 0 ? obj.images[0] : '');
+      const wdMetrics = await computeCampaignWithdrawalMetrics(c);
+      obj.collectedAmount = wdMetrics.collectedAmount;
+      obj.platformFeePercent = wdMetrics.platformFeePercent;
+      obj.platformFeeAmount = wdMetrics.platformFeeAmount;
+      obj.netPayableAmount = wdMetrics.netPayableAmount;
+      obj.remainingWithdrawable = wdMetrics.remainingWithdrawable;
+      obj.isWithdrawalEligible = wdMetrics.isWithdrawalEligible;
+      obj.withdrawalEligible = wdMetrics.isWithdrawalEligible;
+      obj.withdrawalEligibilityNote = 'Eligible when target is reached or campaign is stopped.';
       return obj;
-    });
+    }));
     res.json(enriched);
   } catch (err) {
     res.status(500).json({ message: err.message });

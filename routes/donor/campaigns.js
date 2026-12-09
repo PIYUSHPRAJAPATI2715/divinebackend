@@ -10,6 +10,7 @@ const Transaction = require('../../models/Transaction');
 const { buildPhoneFilter, findUserByPhone } = require('../../utils/phone');
 const { resolveEntityPhoto } = require('../../utils/avatar');
 const { syncExpiredCampaigns, calculateDaysLeft, isCampaignExpired } = require('../../utils/campaignHelper');
+const { computeCampaignWithdrawalMetrics } = require('../../utils/withdrawalHelper');
 
 // Detect media extension by checking magic bytes
 const detectMediaExtension = (buffer, defaultExt = 'mp4') => {
@@ -658,6 +659,16 @@ const handleMyCampaigns = async (req, res) => {
       obj.identityDocs = c.identityDocs || [];
       obj.medicalDocs = c.medicalDocs || [];
       obj.verificationDocs = c.verificationDocs || [];
+
+      const wdMetrics = await computeCampaignWithdrawalMetrics(c);
+      obj.collectedAmount = wdMetrics.collectedAmount;
+      obj.platformFeePercent = wdMetrics.platformFeePercent;
+      obj.platformFeeAmount = wdMetrics.platformFeeAmount;
+      obj.netPayableAmount = wdMetrics.netPayableAmount;
+      obj.remainingWithdrawable = wdMetrics.remainingWithdrawable;
+      obj.isWithdrawalEligible = wdMetrics.isWithdrawalEligible;
+      obj.withdrawalEligible = wdMetrics.isWithdrawalEligible;
+      obj.withdrawalEligibilityNote = 'Eligible when target is reached or campaign is stopped.';
 
       return obj;
     }));
