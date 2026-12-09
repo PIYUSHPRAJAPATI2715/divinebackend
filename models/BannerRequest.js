@@ -10,7 +10,7 @@ const bannerRequestSchema = new mongoose.Schema({
   userName: { type: String, default: '' },
   userPhone: { type: String, default: '' },
   userEmail: { type: String, default: '' },
-  bannerFor: { type: String, enum: ['Campaign', 'My Profile'], default: 'Campaign' },
+  bannerFor: { type: String, trim: true, default: 'Campaign' },
   campaignId: { type: mongoose.Schema.Types.ObjectId, ref: 'Campaign', default: null },
   campaignTitle: { type: String, default: '' },
   ngoId: { type: mongoose.Schema.Types.ObjectId, ref: 'NGO', default: null },

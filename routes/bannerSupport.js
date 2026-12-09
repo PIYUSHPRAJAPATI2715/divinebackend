@@ -522,7 +522,17 @@ const handleCreateBannerRequest = async (req, res) => {
 
     const permanentImageUrl = await ensurePermanentDocUrl(rawImg.trim(), req, 'banner_req');
 
-    const normalizedFor = String(bannerFor).toLowerCase().includes('profile') ? 'My Profile' : 'Campaign';
+    const rawBannerFor = String(bannerFor || 'Campaign').trim();
+    const bannerForLower = rawBannerFor.toLowerCase();
+    let normalizedFor = 'Campaign';
+    if (bannerForLower.includes('profile') || bannerForLower.includes('ngo')) {
+      normalizedFor = 'My Profile';
+    } else if (bannerForLower.includes('link') || bannerForLower.includes('url') || bannerForLower.includes('web')) {
+      normalizedFor = 'Link';
+    } else if (bannerForLower !== 'campaign' && bannerForLower !== '') {
+      normalizedFor = rawBannerFor;
+    }
+
     let resolvedCampaign = null;
     let resolvedCampaignTitle = '';
     let resolvedNgo = null;
@@ -542,7 +552,7 @@ const handleCreateBannerRequest = async (req, res) => {
         return res.status(404).json({ status: false, message: 'Selected campaign not found' });
       }
       resolvedCampaignTitle = resolvedCampaign.title;
-    } else {
+    } else if (normalizedFor === 'My Profile') {
       resolvedNgo = await findUserNgo(user);
       profileTargetId = resolvedNgo ? String(resolvedNgo._id) : String(user._id);
     }
