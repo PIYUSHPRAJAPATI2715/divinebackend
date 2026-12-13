@@ -6,6 +6,7 @@ const BannerRequest = require('../../models/BannerRequest');
 const Banner = require('../../models/Banner');
 const { createAndSendNotification } = require('../../utils/notification');
 const {
+  normalizePlanRole,
   resolveAppBannerLocation,
   ensureDefaultSupportPlans,
   syncSubscriptionsAndRequests,
@@ -18,38 +19,57 @@ const adminBannerRoutes = require('./banners');
 // 1. ADMIN PLAN CONFIGURATION (Basic, Standard, Premium)
 // =======================================================
 
-// GET all plans + purchase & revenue stats
+// GET all plans + purchase & revenue stats (optionally filtered by ?targetRole=donor|ngo|corporate)
 router.get('/plans', async (req, res) => {
   try {
     await ensureDefaultSupportPlans();
-    const plans = await BannerSupportPlan.find().sort({ displayOrder: 1, amount: 1 }).lean();
+    const { targetRole } = req.query;
+    const filter = {};
+    if (targetRole && String(targetRole).toLowerCase() !== 'all') {
+      filter.targetRole = normalizePlanRole(targetRole);
+    }
+
+    const plans = await BannerSupportPlan.find(filter).sort({ targetRole: 1, displayOrder: 1, amount: 1 }).lean();
     const subs = await BannerSupportSubscription.find({ paymentStatus: 'Success' }).lean();
 
+    const ROLE_LABEL_MAP = { donor: 'Individual', ngo: 'NGO / Organization', corporate: 'Corporate' };
     const enrichedPlans = plans.map(plan => {
+      const roleKey = plan.targetRole || 'donor';
       const planSubs = subs.filter(s => String(s.planId) === String(plan._id) || s.planCode === plan.planId);
       const totalRevenue = planSubs.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
       return {
         ...plan,
+        targetRole: roleKey,
+        categoryLabel: ROLE_LABEL_MAP[roleKey] || 'Individual',
         totalPurchases: planSubs.length,
         totalRevenue
       };
     });
 
+    const plansByCategory = {
+      donor: enrichedPlans.filter(p => p.targetRole === 'donor'),
+      ngo: enrichedPlans.filter(p => p.targetRole === 'ngo'),
+      corporate: enrichedPlans.filter(p => p.targetRole === 'corporate')
+    };
+
     res.json({
       status: true,
       count: enrichedPlans.length,
       plans: enrichedPlans,
-      data: enrichedPlans
+      data: enrichedPlans,
+      plansByCategory
     });
   } catch (err) {
     res.status(500).json({ status: false, message: err.message });
   }
 });
 
-// POST create a new support plan
+// POST create a new support plan for a specific category (donor | ngo | corporate)
 router.post('/plans', async (req, res) => {
   try {
     const {
+      targetRole = 'donor',
+      category,
       name,
       amount,
       durationDays,
@@ -57,6 +77,7 @@ router.post('/plans', async (req, res) => {
       iconType = 'megaphone',
       accentColor = '#7C3AED',
       description = '',
+      features = [],
       displayOrder = 10,
       isActive = true
     } = req.body;
@@ -68,17 +89,20 @@ router.post('/plans', async (req, res) => {
       });
     }
 
-    const planId = `PLAN-${String(name).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8)}-${Date.now().toString().slice(-4)}`;
+    const resolvedRole = normalizePlanRole(category || targetRole || 'donor');
+    const planId = `PLAN-${resolvedRole.toUpperCase()}-${String(name).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)}-${Date.now().toString().slice(-4)}`;
     const plan = new BannerSupportPlan({
       planId,
+      targetRole: resolvedRole,
       name: String(name).trim(),
-      slug: String(name).toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+      slug: `${String(name).toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${resolvedRole}`,
       amount: Number(amount),
       durationDays: Number(durationDays),
       bannerRequestLimit: Number(bannerRequestLimit),
       iconType,
       accentColor,
       description,
+      features: Array.isArray(features) ? features : [],
       displayOrder: Number(displayOrder) || 1,
       isActive: Boolean(isActive)
     });
@@ -96,10 +120,12 @@ router.put('/plans/:id', async (req, res) => {
     const plan = await BannerSupportPlan.findById(req.params.id);
     if (!plan) return res.status(404).json({ status: false, message: 'Support plan not found' });
 
-    const fields = ['name', 'amount', 'durationDays', 'bannerRequestLimit', 'iconType', 'accentColor', 'description', 'displayOrder', 'isActive'];
+    const fields = ['targetRole', 'name', 'amount', 'durationDays', 'bannerRequestLimit', 'iconType', 'accentColor', 'description', 'features', 'displayOrder', 'isActive'];
     fields.forEach(f => {
       if (req.body[f] !== undefined) {
-        if (['amount', 'durationDays', 'bannerRequestLimit', 'displayOrder'].includes(f)) {
+        if (f === 'targetRole') {
+          plan.targetRole = normalizePlanRole(req.body[f]);
+        } else if (['amount', 'durationDays', 'bannerRequestLimit', 'displayOrder'].includes(f)) {
           plan[f] = Number(req.body[f]);
         } else if (f === 'isActive') {
           plan[f] = Boolean(req.body[f]);

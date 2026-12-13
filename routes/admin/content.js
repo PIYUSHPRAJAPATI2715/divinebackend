@@ -281,6 +281,7 @@ router.get('/tickets', async (req, res) => {
     if (search) {
       filter.$or = [
         { ticketNumber: { $regex: search, $options: 'i' } },
+        { ticketId: { $regex: search, $options: 'i' } },
         { subject: { $regex: search, $options: 'i' } },
         { userName: { $regex: search, $options: 'i' } },
         { userEmail: { $regex: search, $options: 'i' } }
@@ -313,4 +314,5 @@ router.post('/tickets/:id/reply', async (req, res) => {
   }
 });
 
+router.ensureInitialContent = ensureInitialContent;
 module.exports = router;

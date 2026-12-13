@@ -582,11 +582,43 @@ router.get('/referrals', async (req, res) => {
   }
 });
 
+// Support Desk Contact Info & FAQs (Synced with Admin -> Content & Support)
+router.get('/support-info', async (req, res) => {
+  const supportRoutes = require('../support');
+  return supportRoutes.handleGetSupportInfo(req, res);
+});
+
+router.get('/faqs', async (req, res) => {
+  const supportRoutes = require('../support');
+  return supportRoutes.handleGetFaqs(req, res);
+});
+
 // Help Tickets
 router.get('/help-support', async (req, res) => {
   try {
     const tickets = await SupportTicket.find({ user: req.user._id }).sort({ createdAt: -1 });
-    res.json({ status: true, data: tickets });
+    const SupportSetting = require('../../models/SupportSetting');
+    const adminContentRoutes = require('../admin/content');
+    let settings = await SupportSetting.findOne({ key: 'global_support_settings' }).lean();
+    if (!settings && typeof adminContentRoutes.ensureInitialContent === 'function') {
+      await adminContentRoutes.ensureInitialContent();
+      settings = await SupportSetting.findOne({ key: 'global_support_settings' }).lean();
+    }
+    const activeFaqs = (settings?.faqs || []).filter(f => f && f.isActive !== false).sort((a, b) => (a.order || 0) - (b.order || 0));
+    res.json({
+      status: true,
+      data: tickets,
+      tickets,
+      supportInfo: settings ? {
+        helplinePhone: settings.helplinePhone,
+        supportEmail: settings.supportEmail,
+        whatsappNumber: settings.whatsappNumber,
+        operatingHours: settings.operatingHours,
+        officeAddress: settings.officeAddress,
+        escalationNote: settings.escalationNote
+      } : null,
+      faqs: activeFaqs
+    });
   } catch (err) {
     res.status(500).json({ status: false, message: err.message });
   }

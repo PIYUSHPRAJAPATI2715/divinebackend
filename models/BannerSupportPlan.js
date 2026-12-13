@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 
 const bannerSupportPlanSchema = new mongoose.Schema({
   planId: { type: String, required: true, unique: true },
+  targetRole: {
+    type: String,
+    enum: ['donor', 'ngo', 'corporate'],
+    default: 'donor',
+    index: true
+  },
   name: { type: String, required: true, trim: true },
   slug: { type: String, default: '' },
   amount: { type: Number, required: true, min: 1 },
@@ -14,6 +20,7 @@ const bannerSupportPlanSchema = new mongoose.Schema({
   },
   accentColor: { type: String, default: '#7C3AED' },
   description: { type: String, default: '' },
+  features: [{ type: String }],
   displayOrder: { type: Number, default: 1 },
   isActive: { type: Boolean, default: true }
 }, { timestamps: true });

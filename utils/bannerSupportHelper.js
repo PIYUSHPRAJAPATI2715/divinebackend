@@ -87,11 +87,40 @@ const ROLE_HERO_CONFIG = {
   }
 };
 
-function getRoleHeroConfig(role) {
+function normalizePlanRole(role) {
   const clean = String(role || 'donor').toLowerCase().trim();
-  if (clean === 'ngo') return ROLE_HERO_CONFIG.ngo;
-  if (clean === 'corporate') return ROLE_HERO_CONFIG.corporate;
-  return ROLE_HERO_CONFIG.donor;
+  if (clean === 'ngo' || clean === 'organization' || clean === 'ngo_partner') return 'ngo';
+  if (clean === 'corporate' || clean === 'csr' || clean === 'company') return 'corporate';
+  return 'donor';
+}
+
+function getRoleHeroConfig(role) {
+  const norm = normalizePlanRole(role);
+  return ROLE_HERO_CONFIG[norm] || ROLE_HERO_CONFIG.donor;
+}
+
+function getBannerUiRules(role) {
+  const norm = normalizePlanRole(role);
+  if (norm === 'donor') {
+    return {
+      roleKey: 'individual',
+      targetRole: 'donor',
+      roleLabel: 'Individual',
+      showBannerForField: false,
+      showRedirectLinkField: false,
+      allowedBannerFor: ['Campaign'],
+      defaultBannerFor: 'Campaign'
+    };
+  }
+  return {
+    roleKey: norm,
+    targetRole: norm,
+    roleLabel: norm === 'ngo' ? 'NGO / Organization' : 'Corporate',
+    showBannerForField: true,
+    showRedirectLinkField: true,
+    allowedBannerFor: ['Campaign', 'My Profile', 'Link'],
+    defaultBannerFor: 'Campaign'
+  };
 }
 
 function resolveAppBannerLocation(input) {
@@ -132,52 +161,158 @@ function formatDateRange(startDate, endDate) {
 }
 
 async function ensureDefaultSupportPlans() {
-  const count = await BannerSupportPlan.countDocuments();
-  if (count > 0) return;
+  // Backfill any legacy plans missing targetRole so they belong to 'donor' (Individual)
+  await BannerSupportPlan.updateMany(
+    { $or: [{ targetRole: { $exists: false } }, { targetRole: null }, { targetRole: '' }] },
+    { $set: { targetRole: 'donor' } }
+  );
 
-  const defaults = [
-    {
-      planId: 'PLAN-BASIC',
-      name: 'Basic Support',
-      slug: 'basic',
-      amount: 5000,
-      durationDays: 15,
-      bannerRequestLimit: 1,
-      iconType: 'megaphone',
-      accentColor: '#7C3AED',
-      description: '15 Days visibility with 1 Banner Request slot across app screens.',
-      displayOrder: 1,
-      isActive: true
-    },
-    {
-      planId: 'PLAN-STANDARD',
-      name: 'Standard Support',
-      slug: 'standard',
-      amount: 8000,
-      durationDays: 30,
-      bannerRequestLimit: 2,
-      iconType: 'crown',
-      accentColor: '#F59E0B',
-      description: '30 Days visibility with 2 Banner Request slots across app screens.',
-      displayOrder: 2,
-      isActive: true
-    },
-    {
-      planId: 'PLAN-PREMIUM',
-      name: 'Premium Support',
-      slug: 'premium',
-      amount: 15000,
-      durationDays: 60,
-      bannerRequestLimit: 3,
-      iconType: 'diamond',
-      accentColor: '#6D28D9',
-      description: '60 Days visibility with 3 Banner Request slots for maximum reach.',
-      displayOrder: 3,
-      isActive: true
+  const ROLE_DEFAULTS = {
+    donor: [
+      {
+        planId: 'PLAN-BASIC',
+        targetRole: 'donor',
+        name: 'Basic Support',
+        slug: 'basic',
+        amount: 5000,
+        durationDays: 15,
+        bannerRequestLimit: 1,
+        iconType: 'megaphone',
+        accentColor: '#7C3AED',
+        description: '15 Days visibility with 1 Banner Request slot for Individual supporters.',
+        displayOrder: 1,
+        isActive: true
+      },
+      {
+        planId: 'PLAN-STANDARD',
+        targetRole: 'donor',
+        name: 'Standard Support',
+        slug: 'standard',
+        amount: 8000,
+        durationDays: 30,
+        bannerRequestLimit: 2,
+        iconType: 'crown',
+        accentColor: '#F59E0B',
+        description: '30 Days visibility with 2 Banner Request slots for Individual supporters.',
+        displayOrder: 2,
+        isActive: true
+      },
+      {
+        planId: 'PLAN-PREMIUM',
+        targetRole: 'donor',
+        name: 'Premium Support',
+        slug: 'premium',
+        amount: 15000,
+        durationDays: 60,
+        bannerRequestLimit: 3,
+        iconType: 'diamond',
+        accentColor: '#6D28D9',
+        description: '60 Days visibility with 3 Banner Request slots for Individual supporters.',
+        displayOrder: 3,
+        isActive: true
+      }
+    ],
+    ngo: [
+      {
+        planId: 'PLAN-BASIC-NGO',
+        targetRole: 'ngo',
+        name: 'Basic Support',
+        slug: 'basic_ngo',
+        amount: 4000,
+        durationDays: 15,
+        bannerRequestLimit: 1,
+        iconType: 'megaphone',
+        accentColor: '#7C3AED',
+        description: '15 Days visibility with 1 Banner Request slot for verified NGOs.',
+        displayOrder: 1,
+        isActive: true
+      },
+      {
+        planId: 'PLAN-STANDARD-NGO',
+        targetRole: 'ngo',
+        name: 'Standard Support',
+        slug: 'standard_ngo',
+        amount: 7000,
+        durationDays: 30,
+        bannerRequestLimit: 2,
+        iconType: 'crown',
+        accentColor: '#F59E0B',
+        description: '30 Days visibility with 2 Banner Request slots for verified NGOs.',
+        displayOrder: 2,
+        isActive: true
+      },
+      {
+        planId: 'PLAN-PREMIUM-NGO',
+        targetRole: 'ngo',
+        name: 'Premium Support',
+        slug: 'premium_ngo',
+        amount: 12000,
+        durationDays: 60,
+        bannerRequestLimit: 4,
+        iconType: 'diamond',
+        accentColor: '#6D28D9',
+        description: '60 Days visibility with 4 Banner Request slots for maximum NGO reach.',
+        displayOrder: 3,
+        isActive: true
+      }
+    ],
+    corporate: [
+      {
+        planId: 'PLAN-BASIC-CORP',
+        targetRole: 'corporate',
+        name: 'Basic Support',
+        slug: 'basic_corporate',
+        amount: 10000,
+        durationDays: 15,
+        bannerRequestLimit: 2,
+        iconType: 'megaphone',
+        accentColor: '#7C3AED',
+        description: '15 Days CSR visibility with 2 Banner Request slots for Corporate partners.',
+        displayOrder: 1,
+        isActive: true
+      },
+      {
+        planId: 'PLAN-STANDARD-CORP',
+        targetRole: 'corporate',
+        name: 'Standard Support',
+        slug: 'standard_corporate',
+        amount: 18000,
+        durationDays: 30,
+        bannerRequestLimit: 4,
+        iconType: 'crown',
+        accentColor: '#F59E0B',
+        description: '30 Days CSR visibility with 4 Banner Request slots for Corporate partners.',
+        displayOrder: 2,
+        isActive: true
+      },
+      {
+        planId: 'PLAN-PREMIUM-CORP',
+        targetRole: 'corporate',
+        name: 'Premium Support',
+        slug: 'premium_corporate',
+        amount: 30000,
+        durationDays: 60,
+        bannerRequestLimit: 6,
+        iconType: 'diamond',
+        accentColor: '#6D28D9',
+        description: '60 Days CSR visibility with 6 Banner Request slots for Corporate impact.',
+        displayOrder: 3,
+        isActive: true
+      }
+    ]
+  };
+
+  for (const role of ['donor', 'ngo', 'corporate']) {
+    const existing = await BannerSupportPlan.countDocuments({ targetRole: role });
+    if (existing === 0) {
+      for (const planData of ROLE_DEFAULTS[role]) {
+        const dup = await BannerSupportPlan.findOne({ planId: planData.planId });
+        if (!dup) {
+          await BannerSupportPlan.create(planData);
+        }
+      }
     }
-  ];
-
-  await BannerSupportPlan.insertMany(defaults);
+  }
 }
 
 function computeSubscriptionStatus(sub, now = new Date()) {
@@ -262,7 +397,9 @@ function formatBannerRequest(reqDoc) {
 module.exports = {
   APP_BANNER_LOCATIONS,
   ROLE_HERO_CONFIG,
+  normalizePlanRole,
   getRoleHeroConfig,
+  getBannerUiRules,
   resolveAppBannerLocation,
   formatDateDDMMMYYYY,
   formatDateRange,

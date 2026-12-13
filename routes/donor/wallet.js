@@ -360,15 +360,53 @@ router.post('/wallet/pay', async (req, res) => {
     await user.save();
 
     // Log Transaction
+    const transactionId = `TXN-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
+    const donationTitle = req.body.title || req.body.item || `Wallet Donation (Cashback: ₹${cashbackDeducted}, Coins: ${coinsRedeemed})`;
     const newTx = new Transaction({
-      transactionId: `TXN-${Date.now().toString().slice(-6)}`,
-      user: user.name || user.phone,
-      mobile: user.phone,
-      item: `Wallet Payment (Cashback: ₹${cashbackDeducted}, Coins: ${coinsRedeemed})`,
+      transactionId,
+      userId: user._id,
+      type: req.body.type || 'Donation',
+      user: user.organizationName || user.name || user.phone,
+      mobile: user.phone || '',
+      email: user.email || '',
+      donorType: user.role === 'corporate' ? 'Corporate' : (user.role === 'ngo' ? 'NGO' : 'Individual'),
+      recipient: req.body.recipient || donationTitle,
+      recipientType: req.body.recipientType || 'Campaign',
+      campaignId: req.body.campaignId || null,
+      ngoId: req.body.ngoId || null,
+      fundCategory: req.body.fundCategory || 'Wallet Contribution',
+      paymentMethod: 'Wallet',
+      item: donationTitle,
       amount: totalAmount,
-      status: 'Success'
+      status: 'Success',
+      date: new Date()
     });
     await newTx.save();
+
+    try {
+      const { createAndSendNotification } = require('../../utils/notification');
+      await createAndSendNotification({
+        userId: user._id,
+        title: 'Donation Successful! 🎁',
+        body: `Thank you ${user.name || 'Donor'}! Your payment of ₹${totalAmount} was successful.`,
+        type: 'donation',
+        screen: 'my_donations',
+        dataId: String(newTx._id),
+        emailData: {
+          donationCategory: req.body.donationCategory || (req.body.ngoId ? 'NGO' : 'Campaign'),
+          amount: totalAmount,
+          targetTitle: req.body.recipient || donationTitle,
+          transactionId,
+          receiptNo: `REC-${transactionId}`,
+          donorName: user.organizationName || user.name,
+          donorEmail: user.email || '',
+          panNumber: user.panNumber || '',
+          date: new Date()
+        }
+      });
+    } catch (notifErr) {
+      console.error('Wallet pay notification error:', notifErr.message);
+    }
 
     res.json({
       status: true,

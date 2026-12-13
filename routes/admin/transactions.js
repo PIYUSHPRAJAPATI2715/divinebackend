@@ -229,11 +229,12 @@ router.get('/donations', async (req, res) => {
       rawTransactions.map(tx => enrichTransaction(tx, userMap, ngos, campaigns))
     );
 
-    // Merge any DanDonations that don't already exist in the ledger
-    const existingTxIds = new Set(enriched.map(t => (t.transactionId || '').toLowerCase()));
+    // Merge any DanDonations that don't already exist in the ledger (check both donationId and transactionId)
+    const existingTxIds = new Set(enriched.map(t => (t.transactionId || '').toLowerCase()).filter(Boolean));
     for (const d of rawDanDonations) {
-      const dTxId = (d.donationId || '').toLowerCase();
-      if (!existingTxIds.has(dTxId)) {
+      const dIdLower = (d.donationId || '').toLowerCase();
+      const dTxLower = (d.transactionId || '').toLowerCase();
+      if (!existingTxIds.has(dIdLower) && (!dTxLower || !existingTxIds.has(dTxLower))) {
         const dAmt = Number(d.totalAmount || 0);
         const dGatewayFee = Math.round(dAmt * 0.02 * 100) / 100;
         enriched.push({

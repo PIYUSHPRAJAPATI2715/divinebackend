@@ -394,4 +394,6 @@ router.post('/preview', (req, res) => {
   }
 });
 
+router.ensureDefaultTemplates = ensureDefaultTemplates;
+router.defaultTemplates = defaultTemplates;
 module.exports = router;

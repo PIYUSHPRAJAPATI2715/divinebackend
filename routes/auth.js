@@ -1813,7 +1813,9 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
     user.walletBalance -= Number(amount);
     await user.save();
 
-    const transactionId = `TXN-${Date.now().toString().slice(-6)}`;
+    const transactionId = `TXN-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
+    const donorTypeMap = { corporate: 'Corporate', ngo: 'NGO' };
+    const resolvedDonorType = donorTypeMap[user.role] || 'Individual';
 
     if (ngoId) {
       // 1. Direct NGO Donation Flow
@@ -1828,25 +1830,35 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
         return res.status(404).json({ status: false, message: 'NGO not found' });
       }
 
+      const ngoName = ngo.organizationName || ngo.name || 'NGO Partner';
+      const donationId = `DON-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
+
       // Log transaction
       const newTx = new Transaction({
         transactionId,
         userId: user._id,
         type: 'Donation',
-        user: user.name || user.phone,
+        user: user.organizationName || user.name || user.phone,
         mobile: user.phone || '',
+        email: user.email || '',
+        donorType: resolvedDonorType,
+        recipient: ngoName,
+        recipientType: 'NGO',
+        ngoId: ngo._id,
+        fundCategory: 'Direct NGO Donation',
+        paymentMethod: 'Wallet',
         amount: Number(amount),
         status: 'Success',
         date: new Date(),
-        item: `Direct Donation to ${ngo.name}`
+        item: `Direct Donation to ${ngoName}`
       });
       await newTx.save();
 
       // Create DanDonation
       const danDonation = new DanDonation({
-        donationId: `DON-${Date.now().toString().slice(-6)}`,
+        donationId,
         donorId: user._id,
-        donorName: user.name || 'Anonymous Donor',
+        donorName: user.organizationName || user.name || 'Anonymous Donor',
         donorPhone: user.phone || '',
         donorEmail: user.email || '',
         items: [{
@@ -1869,10 +1881,22 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
         await createAndSendNotification({
           userId: user._id,
           title: 'Donation Successful! 🎁',
-          body: `Thank you ${user.name || 'Donor'}! Your direct donation of ₹${amount} to "${ngo.name}" was successful.`,
+          body: `Thank you ${user.name || 'Donor'}! Your direct donation of ₹${amount} to "${ngoName}" was successful.`,
           type: 'donation',
           screen: 'my_donations',
-          dataId: String(danDonation._id)
+          dataId: String(danDonation._id),
+          emailData: {
+            donationCategory: 'NGO',
+            amount: Number(amount),
+            targetTitle: ngoName,
+            ngoName,
+            transactionId,
+            receiptNo: donationId,
+            donorName: user.organizationName || user.name,
+            donorEmail: user.email || '',
+            panNumber: user.panNumber || '',
+            date: new Date()
+          }
         });
       } catch (notifErr) {
         console.error('Direct donation notification error:', notifErr.message);
@@ -1880,10 +1904,12 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
 
       return res.json({
         status: true,
-        message: `Successfully donated ₹${amount} directly to "${ngo.name}"`,
+        message: `Successfully donated ₹${amount} directly to "${ngoName}"`,
         data: user,
         ngo,
-        danDonation
+        danDonation,
+        transactionId,
+        receiptNo: donationId
       });
     } else {
       // 2. Campaign Donation Flow
@@ -1896,10 +1922,16 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
       await campaign.save();
 
       // Sync to NGO's campaigns array if it belongs to an NGO
+      let campaignNgoId = campaign.ngoId || null;
+      let campaignNgoName = campaign.organizationName || campaign.user || '';
       try {
         const NGO = require('../models/NGO');
-        const ngo = await NGO.findOne({ name: campaign.user });
+        const ngo = campaignNgoId
+          ? await NGO.findById(campaignNgoId)
+          : await NGO.findOne({ $or: [{ name: campaign.user }, { organizationName: campaign.user }] });
         if (ngo) {
+          campaignNgoId = ngo._id;
+          campaignNgoName = ngo.organizationName || ngo.name || campaignNgoName;
           const cmpIdx = ngo.campaigns.findIndex(c => c.campaignId === campaign.campaignId);
           if (cmpIdx !== -1) {
             ngo.campaigns[cmpIdx].raised = campaign.raised;
@@ -1914,8 +1946,16 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
         transactionId,
         userId: user._id,
         type: 'Donation',
-        user: user.name || user.phone,
+        user: user.organizationName || user.name || user.phone,
         mobile: user.phone || '',
+        email: user.email || '',
+        donorType: resolvedDonorType,
+        recipient: campaign.title,
+        recipientType: 'Campaign',
+        campaignId: campaign._id,
+        ngoId: campaignNgoId,
+        fundCategory: campaign.category || 'Campaign',
+        paymentMethod: 'Wallet',
         amount: Number(amount),
         status: 'Success',
         date: new Date(),
@@ -1931,13 +1971,33 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
           body: `Thank you ${user.name || 'Donor'}! Your donation of ₹${amount} to "${campaign.title}" was successful.`,
           type: 'donation',
           screen: 'my_donations',
-          dataId: String(campaign._id)
+          dataId: String(campaign._id),
+          emailData: {
+            donationCategory: 'Campaign',
+            amount: Number(amount),
+            targetTitle: campaign.title,
+            campaignTitle: campaign.title,
+            ngoName: campaignNgoName,
+            transactionId,
+            receiptNo: `REC-${transactionId}`,
+            donorName: user.organizationName || user.name,
+            donorEmail: user.email || '',
+            panNumber: user.panNumber || '',
+            date: new Date()
+          }
         });
       } catch (notifErr) {
         console.error('Campaign donation notification error:', notifErr.message);
       }
 
-      return res.json({ status: true, message: `Successfully donated ₹${amount} to "${campaign.title}"`, data: user, campaign });
+      return res.json({
+        status: true,
+        message: `Successfully donated ₹${amount} to "${campaign.title}"`,
+        data: user,
+        campaign,
+        transactionId,
+        receiptNo: `REC-${transactionId}`
+      });
     }
   } catch (err) {
     res.status(500).json({ status: false, message: err.message });

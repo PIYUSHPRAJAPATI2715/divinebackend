@@ -202,48 +202,31 @@ const DanDonation = require('../models/DanDonation');
       const userId = req.user._id || req.user.id;
       const dbUser = await User.findById(userId);
       if (dbUser) {
-        const userTxResults = await Transaction.aggregate([
-          {
-            $match: {
-              type: 'Donation',
-              status: 'Success',
-              item: { $not: /wallet|top-up|topup|recharge|cashback|refund/i },
-              userId: dbUser._id
-            }
-          },
-          { $group: { _id: null, total: { $sum: '$amount' } } }
-        ]);
-        const userDanResults = await DanDonation.aggregate([
-          {
-            $match: {
-              paymentStatus: 'Success',
-              donorId: dbUser._id
-            }
-          },
-          { $group: { _id: null, total: { $sum: '$totalAmount' } } }
-        ]);
-
-        const txTotal = (userTxResults.length > 0 && typeof userTxResults[0].total === 'number') ? userTxResults[0].total : 0;
-        const danTotal = (userDanResults.length > 0 && typeof userDanResults[0].total === 'number') ? userDanResults[0].total : 0;
-        userTotalDonateAmount = txTotal + danTotal;
-
         const myTx = await Transaction.find({
           type: 'Donation',
           status: 'Success',
           userId: dbUser._id,
           item: { $not: /wallet|top-up|topup|recharge|cashback|refund/i }
-        }).sort({ date: -1, createdAt: -1 }).limit(5).lean();
+        }).sort({ date: -1, createdAt: -1 }).lean();
 
-        const myDan = await DanDonation.find({
+        const txIdSet = new Set(myTx.map(t => (t.transactionId || '').toLowerCase()).filter(Boolean));
+
+        const myDanRaw = await DanDonation.find({
           donorId: dbUser._id,
           paymentStatus: 'Success'
-        }).sort({ createdAt: -1 }).limit(5).lean();
+        }).sort({ createdAt: -1 }).lean();
+
+        const uniqueDan = myDanRaw.filter(d => !d.transactionId || !txIdSet.has(String(d.transactionId).toLowerCase()));
+
+        const txTotal = myTx.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+        const danTotal = uniqueDan.reduce((s, d) => s + (Number(d.totalAmount) || 0), 0);
+        userTotalDonateAmount = txTotal + danTotal;
 
         const userDisplayName = dbUser.name || 'You';
         const userPhoto = resolveEntityPhoto(dbUser, 'user');
 
         userPersonalDonations = [
-          ...myTx.map(tx => ({
+          ...myTx.slice(0, 5).map(tx => ({
             _id: tx._id,
             id: tx._id,
             transactionId: tx.transactionId || '',
@@ -267,7 +250,7 @@ const DanDonation = require('../models/DanDonation');
             userImage: userPhoto,
             profilePhoto: userPhoto
           })),
-          ...myDan.map(d => ({
+          ...uniqueDan.slice(0, 5).map(d => ({
             _id: d._id,
             id: d._id,
             transactionId: d.transactionId || d.receiptNumber || '',
@@ -324,13 +307,22 @@ const DanDonation = require('../models/DanDonation');
           campaignId: b.campaignId || null,
           ngoId: b.ngoId || null
         })),
-        categories: categories.map(c => ({
-          categoryId: c.categoryId,
-          name: c.name,
-          icon: c.icon,
-          imageUrl: c.imageUrl || '',
-          description: c.description
-        })),
+        categories: categories.map(c => {
+          const iconVal = (c.icon || '').trim();
+          const isImgUrl = (v) => typeof v === 'string' && /^(https?:\/\/|data:image\/|\/uploads\/)/i.test(v.trim());
+          const imageVal = isImgUrl(c.imageUrl) ? c.imageUrl.trim() : (isImgUrl(iconVal) ? iconVal : '');
+          const hasImage = Boolean(imageVal);
+          return {
+            _id: c._id,
+            categoryId: c.categoryId,
+            name: c.name,
+            icon: iconVal,
+            imageUrl: imageVal,
+            isEmoji: !hasImage,
+            displayType: hasImage ? 'image' : 'emoji',
+            description: c.description
+          };
+        }),
         campaigns: (await Promise.all(campaigns.map(async c => {
           const now = new Date();
           if (isCampaignExpired(c, now)) {

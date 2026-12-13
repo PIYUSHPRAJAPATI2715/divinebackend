@@ -13,7 +13,9 @@ const { ensurePermanentDocUrl } = require('../utils/uploadHelper');
 const { createAndSendNotification } = require('../utils/notification');
 const {
   APP_BANNER_LOCATIONS,
+  normalizePlanRole,
   getRoleHeroConfig,
+  getBannerUiRules,
   resolveAppBannerLocation,
   formatDateDDMMMYYYY,
   formatDateRange,
@@ -41,20 +43,24 @@ const findUserNgo = async (user) => {
   return NGO.findOne({ $or: orConds });
 };
 
-// 1. GET /plans (or /options) — Role-based Banner Support Hero + 3 Admin-Configurable Plans
+// 1. GET /plans (or /options) — Role-based Banner Support Hero + Category-Specific 3 Admin-Configurable Plans
 const handleGetPlans = async (req, res) => {
   try {
     await ensureDefaultSupportPlans();
     const user = await requireLoggedInUser(req);
-    const role = user?.role || req.query.role || 'donor';
-    const heroConfig = getRoleHeroConfig(role);
+    const rawRole = req.query.role || user?.role || 'donor';
+    const categoryRole = normalizePlanRole(rawRole);
+    const heroConfig = getRoleHeroConfig(categoryRole);
+    const uiRules = getBannerUiRules(categoryRole);
 
-    const plans = await BannerSupportPlan.find({ isActive: true })
+    const plans = await BannerSupportPlan.find({ isActive: true, targetRole: categoryRole })
       .sort({ displayOrder: 1, amount: 1 })
       .lean();
 
     const formattedPlans = plans.map(p => ({
       ...p,
+      targetRole: p.targetRole || categoryRole,
+      categoryLabel: heroConfig.roleLabel,
       durationLabel: `${p.durationDays} Days`,
       requestLimitLabel: `${p.bannerRequestLimit} Banner ${p.bannerRequestLimit === 1 ? 'Request' : 'Requests'}`,
       amountFormatted: `₹${Number(p.amount).toLocaleString('en-IN')}`
@@ -63,14 +69,20 @@ const handleGetPlans = async (req, res) => {
     res.json({
       status: true,
       role: heroConfig.roleKey,
+      targetRole: categoryRole,
       roleLabel: heroConfig.roleLabel,
       heroTitle: heroConfig.heroTitle,
       heroSubtitle: heroConfig.heroSubtitle,
+      uiRules,
+      showBannerForField: uiRules.showBannerForField,
+      showRedirectLinkField: uiRules.showRedirectLinkField,
       walletBalance: user ? Number(user.walletBalance || 0) : 0,
       availableBalance: user ? Number(user.walletBalance || 0) : 0,
       plans: formattedPlans,
       data: {
         roleConfig: heroConfig,
+        targetRole: categoryRole,
+        uiRules,
         walletBalance: user ? Number(user.walletBalance || 0) : 0,
         plans: formattedPlans
       }
@@ -83,13 +95,21 @@ const handleGetPlans = async (req, res) => {
 router.get('/plans', handleGetPlans);
 router.get('/options', handleGetPlans);
 
-// Helper to resolve a plan by Mongo _id, planId, or slug
-const findPlanByAnyId = async (identifier) => {
+// Helper to resolve a plan by Mongo _id, planId, or slug (preferring user's category role)
+const findPlanByAnyId = async (identifier, targetRole = null) => {
   if (!identifier) return null;
   const clean = String(identifier).trim();
   if (mongoose.Types.ObjectId.isValid(clean)) {
     const byId = await BannerSupportPlan.findById(clean);
     if (byId) return byId;
+  }
+  const normalizedRole = targetRole ? normalizePlanRole(targetRole) : null;
+  if (normalizedRole) {
+    const roleScoped = await BannerSupportPlan.findOne({
+      targetRole: normalizedRole,
+      $or: [{ planId: clean }, { slug: clean.toLowerCase() }]
+    });
+    if (roleScoped) return roleScoped;
   }
   return BannerSupportPlan.findOne({
     $or: [{ planId: clean }, { slug: clean.toLowerCase() }]
@@ -111,7 +131,7 @@ router.get('/summary', async (req, res) => {
     if (!user) return res.status(401).json({ status: false, message: 'Authentication required' });
 
     const { planId } = req.query;
-    const plan = await findPlanByAnyId(planId);
+    const plan = await findPlanByAnyId(planId, user.role);
     if (!plan || !plan.isActive) {
       return res.status(404).json({ status: false, message: 'Support plan not found or inactive' });
     }
@@ -168,7 +188,7 @@ const handlePurchaseSupport = async (req, res) => {
       startImmediately = false
     } = req.body;
 
-    const plan = await findPlanByAnyId(planId || planCode);
+    const plan = await findPlanByAnyId(planId || planCode, user.role);
     if (!plan || !plan.isActive) {
       return res.status(404).json({ status: false, message: 'Selected support option not found or inactive' });
     }
@@ -351,9 +371,14 @@ router.get('/available-supports', async (req, res) => {
       .map(formatSubscription)
       .filter(s => s.remainingRequests > 0);
 
+    const uiRules = getBannerUiRules(user.role);
+
     res.json({
       status: true,
       count: eligible.length,
+      uiRules,
+      showBannerForField: uiRules.showBannerForField,
+      showRedirectLinkField: uiRules.showRedirectLinkField,
       supports: eligible,
       data: eligible
     });
@@ -522,15 +547,26 @@ const handleCreateBannerRequest = async (req, res) => {
 
     const permanentImageUrl = await ensurePermanentDocUrl(rawImg.trim(), req, 'banner_req');
 
-    const rawBannerFor = String(bannerFor || 'Campaign').trim();
-    const bannerForLower = rawBannerFor.toLowerCase();
+    const userCategoryRole = normalizePlanRole(user.role);
+    const isIndividualUser = userCategoryRole === 'donor';
+
     let normalizedFor = 'Campaign';
-    if (bannerForLower.includes('profile') || bannerForLower.includes('ngo')) {
-      normalizedFor = 'My Profile';
-    } else if (bannerForLower.includes('link') || bannerForLower.includes('url') || bannerForLower.includes('web')) {
-      normalizedFor = 'Link';
-    } else if (bannerForLower !== 'campaign' && bannerForLower !== '') {
-      normalizedFor = rawBannerFor;
+    let effectiveRedirectLink = String(redirectLink || '').trim();
+
+    if (isIndividualUser) {
+      // For Individual User: "Banner for" and "Redirect Link" fields are not shown/used on Create Banner Request
+      normalizedFor = 'Campaign';
+      effectiveRedirectLink = '';
+    } else {
+      const rawBannerFor = String(bannerFor || 'Campaign').trim();
+      const bannerForLower = rawBannerFor.toLowerCase();
+      if (bannerForLower.includes('profile') || bannerForLower.includes('ngo')) {
+        normalizedFor = 'My Profile';
+      } else if (bannerForLower.includes('link') || bannerForLower.includes('url') || bannerForLower.includes('web')) {
+        normalizedFor = 'Link';
+      } else if (bannerForLower !== 'campaign' && bannerForLower !== '') {
+        normalizedFor = rawBannerFor;
+      }
     }
 
     let resolvedCampaign = null;
@@ -579,7 +615,7 @@ const handleCreateBannerRequest = async (req, res) => {
       locationLabel: locMeta.label,
       title: cleanTitle,
       imageUrl: permanentImageUrl,
-      redirectLink: String(redirectLink || '').trim(),
+      redirectLink: effectiveRedirectLink,
       status: 'Pending Approval',
       startDate: support.startDate,
       endDate: support.endDate

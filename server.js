@@ -290,10 +290,19 @@ app.use('/api/mis', authMiddleware, require('./routes/admin/mis'));
 app.use('/api/admin/email-templates', authMiddleware, require('./routes/admin/emailTemplates'));
 app.use('/api/email-templates', authMiddleware, require('./routes/admin/emailTemplates'));
 
-// Content & Support Management (Point 23)
+// Content & Support Management (Point 23 + App Integration)
+const publicSupportRoutes = require('./routes/support');
+const publicContentRoutes = require('./routes/content');
 app.use('/api/admin/content', authMiddleware, require('./routes/admin/content'));
-app.use('/api/content', require('./routes/content'));
-app.use('/api/support', require('./routes/support'));
+app.use('/api/content', publicContentRoutes);
+app.use('/api/support', publicSupportRoutes);
+app.use('/api/donor/support', publicSupportRoutes);
+app.use('/api/ngo/support', publicSupportRoutes);
+app.get('/api/faqs', publicSupportRoutes.handleGetFaqs);
+app.get('/api/donor/faqs', publicSupportRoutes.handleGetFaqs);
+app.get('/api/ngo/faqs', publicSupportRoutes.handleGetFaqs);
+app.get('/api/donor/support-info', publicSupportRoutes.handleGetSupportInfo);
+app.get('/api/ngo/support-info', publicSupportRoutes.handleGetSupportInfo);
 
 // Device Push Token & Test Notification Routes (FCM / APNs)
 app.use('/api/device-token', authRoutes);

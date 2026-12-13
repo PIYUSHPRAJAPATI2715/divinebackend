@@ -65,7 +65,7 @@ const extractUser = async (req, res, next) => {
     const token = authHeader.split(' ')[1];
     try {
       const decoded = jwt.verify(token, JWT_SECRET);
-      req.user = decoded;
+      req.user = { ...decoded, _id: decoded._id || decoded.id, id: decoded.id || decoded._id };
     } catch (err) {}
   }
   next();
@@ -655,18 +655,23 @@ router.post('/donate', async (req, res) => {
     }
 
     let donorId = null;
+    let userPan = '';
+    let resolvedDonorType = 'Individual';
     let finalDonorName = donorName || 'Anonymous Donor';
     let finalDonorPhone = donorPhone || '';
     let finalDonorEmail = donorEmail || '';
 
-    // If authenticated user is performing the checkout
-    if (req.user && req.user._id) {
-      donorId = req.user._id;
-      const user = await User.findById(req.user._id);
+    // If authenticated user is performing the checkout (supports req.user.id or req.user._id)
+    const authUserId = req.user && (req.user._id || req.user.id);
+    if (authUserId) {
+      donorId = authUserId;
+      const user = await User.findById(authUserId);
       if (user) {
-        if (!donorName) finalDonorName = user.name || user.phone;
-        if (!donorPhone) finalDonorPhone = user.phone;
-        if (!donorEmail) finalDonorEmail = user.email;
+        userPan = user.panNumber || '';
+        resolvedDonorType = user.role === 'corporate' ? 'Corporate' : (user.role === 'ngo' ? 'NGO' : 'Individual');
+        if (!donorName) finalDonorName = user.organizationName || user.name || user.phone;
+        if (!donorPhone) finalDonorPhone = user.phone || '';
+        if (!donorEmail) finalDonorEmail = user.email || '';
 
         // Deduct from wallet if requested
         if (paymentMethod === 'Wallet') {
@@ -679,8 +684,9 @@ router.post('/donate', async (req, res) => {
       }
     }
 
-    const donationId = `DON-${Date.now().toString().slice(-4)}`;
-    const transactionId = `TXN-${Date.now().toString().slice(-4)}`;
+    const ts = Date.now().toString();
+    const donationId = `DON-${ts.slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
+    const transactionId = `TXN-${ts.slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
 
     // Derive fund category from first item's subcategory chain
     let fundCategory = 'Daan';
@@ -695,6 +701,7 @@ router.post('/donate', async (req, res) => {
     }
 
     // Create Transaction Ledger Entry
+    const resolvedNgoId = ngoId || primaryNgoId || null;
     const itemDesc = resolvedItems.map(item => `${item.name} (x${item.quantity})`).join(', ');
     const newTx = new Transaction({
       transactionId,
@@ -702,7 +709,13 @@ router.post('/donate', async (req, res) => {
       userId: donorId || null,
       user: finalDonorName,
       mobile: finalDonorPhone || '',
+      email: finalDonorEmail || '',
+      donorType: resolvedDonorType,
+      recipient: `Daan: ${fundCategory}`,
+      recipientType: 'Daan Seva',
+      ngoId: resolvedNgoId,
       fundCategory,
+      paymentMethod: paymentMethod || 'UPI',
       amount: totalAmount,
       status: 'Success',
       date: new Date(),
@@ -725,13 +738,14 @@ router.post('/donate', async (req, res) => {
       eventDate: eventDate ? new Date(eventDate) : null,
       paymentMethod: paymentMethod || 'UPI',
       paymentStatus: 'Success',
-      ngoId: ngoId || primaryNgoId,
+      ngoId: resolvedNgoId,
       transactionId
     });
     await danDonation.save();
 
     try {
       const { createAndSendNotification } = require('../utils/notification');
+      const { sendDonationReceiptEmail } = require('../utils/mailer');
       if (donorId) {
         await createAndSendNotification({
           userId: donorId,
@@ -739,7 +753,25 @@ router.post('/donate', async (req, res) => {
           body: `Thank you ${finalDonorName}! Your donation of ₹${totalAmount} has been processed successfully.`,
           type: 'donation',
           screen: 'my_donations',
-          dataId: String(danDonation._id)
+          dataId: String(danDonation._id),
+          emailData: {
+            donationCategory: 'Daan',
+            amount: totalAmount,
+            targetTitle: itemDesc,
+            transactionId,
+            receiptNo: donationId,
+            donorName: finalDonorName,
+            donorEmail: finalDonorEmail,
+            panNumber: userPan,
+            date: new Date()
+          }
+        });
+      } else if (finalDonorEmail) {
+        await sendDonationReceiptEmail(finalDonorEmail, finalDonorName, totalAmount, itemDesc, transactionId, {
+          donationCategory: 'Daan',
+          receiptNo: donationId,
+          panNumber: userPan,
+          date: new Date()
         });
       }
     } catch (notifErr) {
@@ -960,8 +992,9 @@ router.post('/cart/checkout', requireAuth, async (req, res) => {
       await user.save();
     }
 
-    const donationId = `DON-${Date.now().toString().slice(-4)}`;
-    const transactionId = `TXN-${Date.now().toString().slice(-4)}`;
+    const ts = Date.now().toString();
+    const donationId = `DON-${ts.slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
+    const transactionId = `TXN-${ts.slice(-6)}${Math.floor(10 + Math.random() * 89)}`;
 
     // Derive fund category from first item's subcategory chain
     let cartFundCategory = 'Daan';
@@ -975,14 +1008,21 @@ router.post('/cart/checkout', requireAuth, async (req, res) => {
       }
     }
 
+    const resolvedCartNgoId = ngoId || primaryNgoId || null;
     const itemDesc = resolvedItems.map(item => `${item.name} (x${item.quantity})`).join(', ');
     const newTx = new Transaction({
       transactionId,
       userId: user._id,
       type: 'Donation',
-      user: user.name || user.phone,
+      user: user.organizationName || user.name || user.phone,
       mobile: user.phone || '',
+      email: user.email || '',
+      donorType: user.role === 'corporate' ? 'Corporate' : (user.role === 'ngo' ? 'NGO' : 'Individual'),
+      recipient: `Daan: ${cartFundCategory}`,
+      recipientType: 'Daan Seva',
+      ngoId: resolvedCartNgoId,
       fundCategory: cartFundCategory,
+      paymentMethod: paymentMethod || 'UPI',
       amount: totalAmount,
       status: 'Success',
       date: new Date(),
@@ -993,7 +1033,7 @@ router.post('/cart/checkout', requireAuth, async (req, res) => {
     const danDonation = new DanDonation({
       donationId,
       donorId: user._id,
-      donorName: user.name || 'Anonymous Donor',
+      donorName: user.organizationName || user.name || 'Anonymous Donor',
       donorPhone: user.phone || '',
       donorEmail: user.email || '',
       items: resolvedItems,
@@ -1004,7 +1044,7 @@ router.post('/cart/checkout', requireAuth, async (req, res) => {
       eventDate: cart.eventDate,
       paymentMethod: paymentMethod || 'UPI',
       paymentStatus: 'Success',
-      ngoId: ngoId || primaryNgoId,
+      ngoId: resolvedCartNgoId,
       transactionId
     });
     await danDonation.save();
@@ -1024,7 +1064,18 @@ router.post('/cart/checkout', requireAuth, async (req, res) => {
         body: `Thank you ${user.name || 'Donor'}! Your cart donation of ₹${totalAmount} has been processed successfully.`,
         type: 'donation',
         screen: 'my_donations',
-        dataId: String(danDonation._id)
+        dataId: String(danDonation._id),
+        emailData: {
+          donationCategory: 'Daan',
+          amount: totalAmount,
+          targetTitle: itemDesc,
+          transactionId,
+          receiptNo: donationId,
+          donorName: user.organizationName || user.name,
+          donorEmail: user.email || '',
+          panNumber: user.panNumber || '',
+          date: new Date()
+        }
       });
     } catch (notifErr) {
       console.error('Cart donation notification error:', notifErr.message);

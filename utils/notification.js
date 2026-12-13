@@ -171,7 +171,8 @@ const createAndSendNotification = async ({
   dataId = '',
   screen = 'home',
   imageUrl = null,
-  fcmToken = null
+  fcmToken = null,
+  emailData = null
 }) => {
   const finalBody = body || message || title;
   
@@ -226,13 +227,68 @@ const createAndSendNotification = async ({
     }
 
     // 4. Email trigger hooks for system events if user enabled email notifications
-    if (user && user.emailNotification !== false) {
+    const targetEmail = (emailData && emailData.donorEmail) || user?.email || '';
+    const emailAllowed = user ? user.emailNotification !== false : Boolean(targetEmail);
+
+    if (emailAllowed && targetEmail) {
       if (type === 'registration' || type === 'welcome') {
-        if (user.email) sendWelcomeEmail(user.email, user.name);
+        await sendWelcomeEmail(targetEmail, user?.name || emailData?.donorName);
       } else if (type === 'donation') {
-        if (user.email) sendDonationReceiptEmail(user.email, user.name, dataId || '0', 'General Support', 'TXN-DISPATCH');
+        let finalAmount = emailData?.amount;
+        let finalTitle = emailData?.targetTitle || emailData?.campaignTitle || emailData?.ngoName || '';
+        let finalTxId = emailData?.transactionId || '';
+        let finalReceiptNo = emailData?.receiptNo || '';
+        let finalCategory = emailData?.donationCategory || '';
+
+        // Defensive DB fallback if caller did not pass structured emailData
+        if ((finalAmount === undefined || finalAmount === null || !finalTxId) && dataId) {
+          try {
+            const mongoose = require('mongoose');
+            if (mongoose.Types.ObjectId.isValid(String(dataId))) {
+              const DanDonation = require('../models/DanDonation');
+              const Transaction = require('../models/Transaction');
+              const danDoc = await DanDonation.findById(dataId).populate('ngoId', 'name').lean();
+              if (danDoc) {
+                if (finalAmount === undefined || finalAmount === null) finalAmount = danDoc.totalAmount;
+                if (!finalTxId) finalTxId = danDoc.transactionId || danDoc.donationId;
+                if (!finalReceiptNo) finalReceiptNo = danDoc.donationId;
+                if (!finalTitle) finalTitle = (danDoc.items || []).map(i => i.name).join(', ') || danDoc.ngoId?.name || 'Sacred Daan';
+                if (!finalCategory) finalCategory = danDoc.items?.[0]?.name === 'Direct Donation' ? 'NGO' : 'Daan';
+              } else {
+                const txDoc = await Transaction.findById(dataId).lean();
+                if (txDoc) {
+                  if (finalAmount === undefined || finalAmount === null) finalAmount = txDoc.amount;
+                  if (!finalTxId) finalTxId = txDoc.transactionId;
+                  if (!finalTitle) finalTitle = txDoc.item || txDoc.recipient || 'Donation';
+                }
+              }
+            }
+          } catch (fallbackErr) {
+            console.error('[EMAIL FALLBACK LOOKUP ERROR]:', fallbackErr.message);
+          }
+        }
+
+        // Last resort parse from notification body (never pass ObjectId as amount!)
+        if (finalAmount === undefined || finalAmount === null) {
+          const amtMatch = String(finalBody || '').match(/₹\s*([0-9,]+(?:\.[0-9]+)?)/);
+          finalAmount = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : 0;
+        }
+
+        await sendDonationReceiptEmail(
+          targetEmail,
+          user?.name || emailData?.donorName || 'Generous Donor',
+          finalAmount,
+          finalTitle || 'General Welfare Support',
+          finalTxId || `TXN-${Date.now().toString().slice(-6)}`,
+          {
+            ...emailData,
+            receiptNo: finalReceiptNo,
+            donationCategory: finalCategory,
+            panNumber: emailData?.panNumber || user?.panNumber || ''
+          }
+        );
       }
-    } else if (user) {
+    } else if (user && user.emailNotification === false) {
       console.log(`[EMAIL SKIPPED] User ${userId} has emailNotification turned OFF (emailNotification: false)`);
     }
 

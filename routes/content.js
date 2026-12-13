@@ -1,12 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const Content = require('../models/Content');
-const SupportSetting = require('../models/SupportSetting');
-const SupportTicket = require('../models/SupportTicket');
+const adminContentRoutes = require('./admin/content');
 
 // Get all active public pages
 router.get('/', async (req, res) => {
   try {
+    if (typeof adminContentRoutes.ensureInitialContent === 'function') {
+      await adminContentRoutes.ensureInitialContent();
+    }
     const pages = await Content.find({ isActive: true }).select('key slug title category metaDescription updatedAt');
     res.json({ status: true, data: pages, pages });
   } catch (err) {
@@ -17,6 +19,9 @@ router.get('/', async (req, res) => {
 // Get single page by slug or key (e.g. privacy-policy, terms-and-conditions, about-us, refund-policy)
 router.get('/:slugOrKey', async (req, res) => {
   try {
+    if (typeof adminContentRoutes.ensureInitialContent === 'function') {
+      await adminContentRoutes.ensureInitialContent();
+    }
     const param = req.params.slugOrKey.toLowerCase();
     const key = param.replace(/-/g, '_');
     const slug = param.replace(/_/g, '-');

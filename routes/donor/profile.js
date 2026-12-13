@@ -580,87 +580,216 @@ const handleDonationHistory = async (req, res) => {
       });
     }
 
+    const EmailTemplate = require('../../models/EmailTemplate');
+    const Campaign = require('../../models/Campaign');
+    const adminEmailTemplateRoutes = require('../admin/emailTemplates');
+    if (typeof adminEmailTemplateRoutes.ensureDefaultTemplates === 'function') {
+      await adminEmailTemplateRoutes.ensureDefaultTemplates();
+    }
+
     const userName = (dbUser.name || dbUser.organizationName || req.user.name || '').trim();
     const userPhoto = dbUser.profilePhoto || dbUser.logo || 'https://files.catbox.moe/q4i0t0.jpg';
     const displayName = userName || 'You';
 
     // Strictly scope transactions to this user's unique _id (never match unverified phones or other users' records)
-    const transactions = await Transaction.find({
-      type: 'Donation',
-      userId: dbUser._id,
-      status: 'Success'
-    })
-    .sort({ date: -1, createdAt: -1, _id: -1 })
-    .lean();
+    const [transactions, danDonations, activeTemplates] = await Promise.all([
+      Transaction.find({
+        type: 'Donation',
+        userId: dbUser._id,
+        status: 'Success'
+      })
+        .populate('campaignId', 'title category')
+        .populate('ngoId', 'name organizationName')
+        .sort({ date: -1, createdAt: -1, _id: -1 })
+        .lean(),
+      DanDonation.find({
+        donorId: dbUser._id,
+        paymentStatus: 'Success'
+      })
+        .populate('ngoId', 'name organizationName')
+        .sort({ createdAt: -1, _id: -1 })
+        .lean(),
+      EmailTemplate.find({ isActive: true }).sort({ isDefault: -1, createdAt: -1 }).lean()
+    ]);
 
-    // Strictly scope Dan donations to this user's unique _id
-    const danDonations = await DanDonation.find({
-      donorId: dbUser._id,
-      paymentStatus: 'Success'
-    })
-    .sort({ createdAt: -1, _id: -1 })
-    .lean();
+    const templateByCategory = {};
+    for (const tpl of activeTemplates) {
+      if (!templateByCategory[tpl.category]) {
+        templateByCategory[tpl.category] = tpl;
+      }
+    }
+
+    const buildReceiptMeta = (category, itemText, recipientName, eventType, fundCategory, txId, donationId) => {
+      const tpl = templateByCategory[category] || {};
+      const defaultTitles = {
+        Campaign: 'Official Campaign Donation & 80G Receipt',
+        NGO: 'NGO Institutional Daan Receipt',
+        Daan: 'Sacred Daan Patra Confirmation Receipt'
+      };
+      const defaultNotes = {
+        Campaign: 'This donation is eligible for 50% tax exemption under Section 80G of the Income Tax Act. Thank you for empowering real change.',
+        NGO: 'Voluntary charitable contribution directly disbursed to verified NGO partner operations.',
+        Daan: 'Voluntary sacred offering dedicated to Gau Seva, Anna Daan, and temple community outreach.'
+      };
+
+      const title = tpl.receiptTitle || defaultTitles[category] || defaultTitles.Campaign;
+      const description = tpl.receiptNote || defaultNotes[category] || defaultNotes.Campaign;
+
+      let donationTypeLabel = 'Campaign Contribution';
+      if (category === 'NGO') {
+        donationTypeLabel = recipientName ? `NGO Support • ${recipientName}` : 'NGO Partner Contribution';
+      } else if (category === 'Daan') {
+        donationTypeLabel = (eventType && eventType !== 'Others')
+          ? `Sacred Daan • ${eventType}`
+          : (fundCategory && fundCategory !== 'Daan' ? `Sacred Daan • ${fundCategory}` : 'Sacred Daan Offering');
+      } else if (fundCategory) {
+        donationTypeLabel = `Campaign • ${fundCategory}`;
+      }
+
+      const receiptNo = donationId || (txId ? (String(txId).startsWith('REC-') ? txId : `REC-${txId}`) : `REC-${Date.now().toString().slice(-6)}`);
+
+      return {
+        title,
+        description,
+        receiptTitle: title,
+        receiptDescription: description,
+        receiptNote: description,
+        donationCategory: category,
+        donationTypeLabel,
+        receiptNo,
+        taxExemption80G: tpl.taxExemption80G !== false,
+        panNumber: dbUser.panNumber || ''
+      };
+    };
+
+    // Index DanDonations by transactionId so dual-saved entries (Direct NGO & Daan Cart) merge cleanly without duplicates
+    const danByTxId = new Map();
+    for (const d of danDonations) {
+      if (d.transactionId) {
+        danByTxId.set(String(d.transactionId).toLowerCase(), d);
+      }
+    }
+    const mergedDanIds = new Set();
 
     const formattedFromTx = transactions
       .filter(tx => !isTopupOrRecharge(tx.item, tx.fundCategory, tx.type))
-      .map(tx => ({
-        _id: tx._id,
-        id: tx._id,
-        donationId: tx.transactionId || `DON-${tx._id.toString().slice(-4)}`,
-        transactionId: tx.transactionId || '',
-        type: 'Donation',
-        item: tx.item || tx.fundCategory || 'Divine Donation',
-        fundCategory: tx.fundCategory || 'General Support',
-        amount: tx.amount || 0,
-        formattedAmount: `₹${(tx.amount || 0).toLocaleString('en-IN')}`,
-        status: tx.status || 'Success',
-        paymentMethod: tx.paymentMethod || 'UPI',
-        user: tx.user || displayName,
-        userName: tx.user || displayName,
-        user_name: tx.user || displayName,
-        donor: tx.user || displayName,
-        donorName: tx.user || displayName,
-        donor_name: tx.user || displayName,
-        donatedBy: tx.user || displayName,
-        donated_by: tx.user || displayName,
-        name: tx.user || displayName,
-        image: userPhoto,
-        donorImage: userPhoto,
-        userImage: userPhoto,
-        profilePhoto: userPhoto,
-        date: tx.date || tx.createdAt,
-        createdAt: tx.date || tx.createdAt
-      }));
+      .map(tx => {
+        const txKey = String(tx.transactionId || '').toLowerCase();
+        const linkedDan = txKey ? danByTxId.get(txKey) : null;
+        if (linkedDan) {
+          mergedDanIds.add(String(linkedDan._id));
+        }
 
-    const formattedFromDan = danDonations.map(d => ({
-      _id: d._id,
-      id: d._id,
-      donationId: d.donationId || `DON-${d._id.toString().slice(-4)}`,
-      transactionId: d.transactionId || '',
-      type: 'Dan Donation',
-      item: d.items && d.items.length > 0 ? d.items.map(i => i.name).join(', ') : 'Dan Donation',
-      fundCategory: d.eventType || 'Daan',
-      amount: d.totalAmount || 0,
-      formattedAmount: `₹${(d.totalAmount || 0).toLocaleString('en-IN')}`,
-      status: d.paymentStatus || 'Success',
-      paymentMethod: d.paymentMethod || 'UPI',
-      items: d.items || [],
-      user: d.donorName || displayName,
-      userName: d.donorName || displayName,
-      user_name: d.donorName || displayName,
-      donor: d.donorName || displayName,
-      donorName: d.donorName || displayName,
-      donor_name: d.donorName || displayName,
-      donatedBy: d.donorName || displayName,
-      donated_by: d.donorName || displayName,
-      name: d.donorName || displayName,
-      image: userPhoto,
-      donorImage: userPhoto,
-      userImage: userPhoto,
-      profilePhoto: userPhoto,
-      date: d.createdAt,
-      createdAt: d.createdAt
-    }));
+        const itemStr = tx.item || tx.fundCategory || 'Divine Donation';
+        const isDirectNgo = tx.recipientType === 'NGO' || /direct donation/i.test(itemStr) || (linkedDan?.items?.[0]?.name === 'Direct Donation');
+        const isDaan = !isDirectNgo && (Boolean(linkedDan) || tx.recipientType === 'Daan Seva' || /^dan:/i.test(itemStr));
+        const category = isDirectNgo ? 'NGO' : (isDaan ? 'Daan' : 'Campaign');
+
+        const ngoObj = (tx.ngoId && typeof tx.ngoId === 'object' ? tx.ngoId : null) || (linkedDan?.ngoId && typeof linkedDan.ngoId === 'object' ? linkedDan.ngoId : null);
+        const cmpObj = tx.campaignId && typeof tx.campaignId === 'object' ? tx.campaignId : null;
+        const recipientName = tx.recipient || cmpObj?.title || ngoObj?.organizationName || ngoObj?.name || itemStr.replace(/^Direct Donation to\s+/i, '').replace(/^Dan:\s+/i, '');
+
+        const meta = buildReceiptMeta(
+          category,
+          itemStr,
+          recipientName,
+          linkedDan?.eventType || '',
+          tx.fundCategory || cmpObj?.category || '',
+          tx.transactionId,
+          linkedDan?.donationId
+        );
+
+        const donorDisplay = tx.user || displayName;
+        return {
+          _id: tx._id,
+          id: tx._id,
+          donationId: linkedDan?.donationId || tx.transactionId || `DON-${tx._id.toString().slice(-4)}`,
+          transactionId: tx.transactionId || '',
+          type: isDaan ? 'Dan Donation' : 'Donation',
+          item: itemStr,
+          fundCategory: tx.fundCategory || cmpObj?.category || (isDaan ? 'Daan' : isDirectNgo ? 'NGO Support' : 'General Support'),
+          recipientType: tx.recipientType || (isDirectNgo ? 'NGO' : (isDaan ? 'Daan Seva' : 'Campaign')),
+          recipientName,
+          campaignId: cmpObj?._id || tx.campaignId || null,
+          ngoId: ngoObj?._id || tx.ngoId || null,
+          items: linkedDan?.items || [],
+          amount: tx.amount || 0,
+          formattedAmount: `₹${(tx.amount || 0).toLocaleString('en-IN')}`,
+          status: tx.status || 'Success',
+          paymentMethod: tx.paymentMethod || linkedDan?.paymentMethod || 'UPI',
+          ...meta,
+          user: donorDisplay,
+          userName: donorDisplay,
+          user_name: donorDisplay,
+          donor: donorDisplay,
+          donorName: donorDisplay,
+          donor_name: donorDisplay,
+          donatedBy: donorDisplay,
+          donated_by: donorDisplay,
+          name: donorDisplay,
+          image: userPhoto,
+          donorImage: userPhoto,
+          userImage: userPhoto,
+          profilePhoto: userPhoto,
+          date: tx.date || tx.createdAt,
+          createdAt: tx.date || tx.createdAt
+        };
+      });
+
+    const formattedFromDan = danDonations
+      .filter(d => !mergedDanIds.has(String(d._id)))
+      .map(d => {
+        const itemStr = d.items && d.items.length > 0 ? d.items.map(i => i.name).join(', ') : 'Dan Donation';
+        const isDirectNgo = d.items?.[0]?.name === 'Direct Donation';
+        const category = isDirectNgo ? 'NGO' : 'Daan';
+        const ngoObj = d.ngoId && typeof d.ngoId === 'object' ? d.ngoId : null;
+        const recipientName = ngoObj?.organizationName || ngoObj?.name || itemStr;
+        const meta = buildReceiptMeta(
+          category,
+          itemStr,
+          recipientName,
+          d.eventType || '',
+          d.eventType || 'Daan',
+          d.transactionId,
+          d.donationId
+        );
+        const donorDisplay = d.donorName || displayName;
+
+        return {
+          _id: d._id,
+          id: d._id,
+          donationId: d.donationId || `DON-${d._id.toString().slice(-4)}`,
+          transactionId: d.transactionId || '',
+          type: isDirectNgo ? 'Donation' : 'Dan Donation',
+          item: itemStr,
+          fundCategory: d.eventType || 'Daan',
+          recipientType: isDirectNgo ? 'NGO' : 'Daan Seva',
+          recipientName,
+          campaignId: null,
+          ngoId: ngoObj?._id || d.ngoId || null,
+          ...meta,
+          amount: d.totalAmount || 0,
+          formattedAmount: `₹${(d.totalAmount || 0).toLocaleString('en-IN')}`,
+          status: d.paymentStatus || 'Success',
+          paymentMethod: d.paymentMethod || 'UPI',
+          items: d.items || [],
+          user: donorDisplay,
+          userName: donorDisplay,
+          user_name: donorDisplay,
+          donor: donorDisplay,
+          donorName: donorDisplay,
+          donor_name: donorDisplay,
+          donatedBy: donorDisplay,
+          donated_by: donorDisplay,
+          name: donorDisplay,
+          image: userPhoto,
+          donorImage: userPhoto,
+          userImage: userPhoto,
+          profilePhoto: userPhoto,
+          date: d.createdAt,
+          createdAt: d.createdAt
+        };
+      });
 
     const combined = [...formattedFromTx, ...formattedFromDan].sort((a, b) => new Date(b.date) - new Date(a.date));
     const totalDonatedAmount = combined.reduce((sum, item) => sum + (item.amount || 0), 0);
