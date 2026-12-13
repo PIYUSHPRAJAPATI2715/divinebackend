@@ -1850,7 +1850,7 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
         amount: Number(amount),
         status: 'Success',
         date: new Date(),
-        item: `Direct Donation to ${ngoName}`
+        item: ngoName
       });
       await newTx.save();
 
@@ -1863,7 +1863,7 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
         donorEmail: user.email || '',
         items: [{
           itemId: user._id,
-          name: 'Direct Donation',
+          name: ngoName,
           price: Number(amount),
           quantity: 1,
           subtotal: Number(amount)

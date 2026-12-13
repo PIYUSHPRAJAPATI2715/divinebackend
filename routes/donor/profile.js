@@ -687,7 +687,9 @@ const handleDonationHistory = async (req, res) => {
 
         const ngoObj = (tx.ngoId && typeof tx.ngoId === 'object' ? tx.ngoId : null) || (linkedDan?.ngoId && typeof linkedDan.ngoId === 'object' ? linkedDan.ngoId : null);
         const cmpObj = tx.campaignId && typeof tx.campaignId === 'object' ? tx.campaignId : null;
-        const recipientName = tx.recipient || cmpObj?.title || ngoObj?.organizationName || ngoObj?.name || itemStr.replace(/^Direct Donation to\s+/i, '').replace(/^Dan:\s+/i, '');
+        const cleanedItem = itemStr.replace(/^Direct Donation(\s+to\s+)?/i, '').replace(/^Dan:\s+/i, '').trim();
+        const recipientName = tx.recipient || ngoObj?.organizationName || ngoObj?.name || cmpObj?.title || cleanedItem || 'NGO Partner';
+        const displayItem = isDirectNgo ? (ngoObj?.organizationName || ngoObj?.name || tx.recipient || cleanedItem || recipientName) : (isDaan ? (cleanedItem || itemStr) : itemStr);
 
         const meta = buildReceiptMeta(
           category,
@@ -706,7 +708,7 @@ const handleDonationHistory = async (req, res) => {
           donationId: linkedDan?.donationId || tx.transactionId || `DON-${tx._id.toString().slice(-4)}`,
           transactionId: tx.transactionId || '',
           type: isDaan ? 'Dan Donation' : 'Donation',
-          item: itemStr,
+          item: displayItem,
           fundCategory: tx.fundCategory || cmpObj?.category || (isDaan ? 'Daan' : isDirectNgo ? 'NGO Support' : 'General Support'),
           recipientType: tx.recipientType || (isDirectNgo ? 'NGO' : (isDaan ? 'Daan Seva' : 'Campaign')),
           recipientName,
@@ -740,13 +742,14 @@ const handleDonationHistory = async (req, res) => {
       .filter(d => !mergedDanIds.has(String(d._id)))
       .map(d => {
         const itemStr = d.items && d.items.length > 0 ? d.items.map(i => i.name).join(', ') : 'Dan Donation';
-        const isDirectNgo = d.items?.[0]?.name === 'Direct Donation';
-        const category = isDirectNgo ? 'NGO' : 'Daan';
         const ngoObj = d.ngoId && typeof d.ngoId === 'object' ? d.ngoId : null;
+        const isDirectNgo = d.items?.[0]?.name === 'Direct Donation' || (Boolean(ngoObj) && itemStr.toLowerCase().includes('direct donation'));
+        const category = isDirectNgo ? 'NGO' : 'Daan';
         const recipientName = ngoObj?.organizationName || ngoObj?.name || itemStr;
+        const displayItem = isDirectNgo ? (ngoObj?.organizationName || ngoObj?.name || 'NGO Partner') : itemStr;
         const meta = buildReceiptMeta(
           category,
-          itemStr,
+          displayItem,
           recipientName,
           d.eventType || '',
           d.eventType || 'Daan',
@@ -761,7 +764,7 @@ const handleDonationHistory = async (req, res) => {
           donationId: d.donationId || `DON-${d._id.toString().slice(-4)}`,
           transactionId: d.transactionId || '',
           type: isDirectNgo ? 'Donation' : 'Dan Donation',
-          item: itemStr,
+          item: displayItem,
           fundCategory: d.eventType || 'Daan',
           recipientType: isDirectNgo ? 'NGO' : 'Daan Seva',
           recipientName,

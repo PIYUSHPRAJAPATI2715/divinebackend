@@ -214,7 +214,7 @@ const DanDonation = require('../models/DanDonation');
         const myDanRaw = await DanDonation.find({
           donorId: dbUser._id,
           paymentStatus: 'Success'
-        }).sort({ createdAt: -1 }).lean();
+        }).populate('ngoId', 'name organizationName').sort({ createdAt: -1 }).lean();
 
         const uniqueDan = myDanRaw.filter(d => !d.transactionId || !txIdSet.has(String(d.transactionId).toLowerCase()));
 
@@ -239,7 +239,7 @@ const DanDonation = require('../models/DanDonation');
             donatedBy: userDisplayName,
             donated_by: userDisplayName,
             name: userDisplayName,
-            item: tx.item || 'Donation',
+            item: (tx.item || 'Donation').replace(/^Direct Donation\s+to\s+/i, '').replace(/^Dan:\s+/i, '').trim(),
             amount: tx.amount || 0,
             formattedAmount: `₹${(tx.amount || 0).toLocaleString('en-IN')}`,
             status: tx.status || 'Success',
@@ -263,7 +263,9 @@ const DanDonation = require('../models/DanDonation');
             donatedBy: userDisplayName,
             donated_by: userDisplayName,
             name: userDisplayName,
-            item: (d.items && d.items[0]?.name) || 'Daan Contribution',
+            item: ((d.items && d.items[0]?.name) === 'Direct Donation' && d.ngoId && typeof d.ngoId === 'object')
+              ? (d.ngoId.organizationName || d.ngoId.name || 'NGO Support')
+              : ((d.items && d.items[0]?.name) || 'Daan Contribution'),
             amount: d.totalAmount || 0,
             formattedAmount: `₹${(d.totalAmount || 0).toLocaleString('en-IN')}`,
             status: d.paymentStatus || 'Success',
