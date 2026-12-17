@@ -13,7 +13,15 @@ const PORT = process.env.PORT || 5001;
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+const uploadStaticHeaders = (res, filePath) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (String(filePath || '').toLowerCase().endsWith('.pdf')) {
+    res.setHeader('Content-Disposition', 'inline');
+  }
+};
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'), { setHeaders: uploadStaticHeaders }));
+app.use('/api/uploads', express.static(path.join(__dirname, 'uploads'), { setHeaders: uploadStaticHeaders }));
 
 // Public Postman collection file endpoint for 1-click URL import
 app.get('/postman_collection.json', (req, res) => {
@@ -81,10 +89,12 @@ const handleUnifiedUpload = async (req, res) => {
 
     if (uploadedFile) {
       const fileUrl = `${baseUrl}/uploads/${uploadedFile.filename}`;
+      const apiFileUrl = `${baseUrl}/api/uploads/${uploadedFile.filename}`;
       return res.json({
         status: true,
         url: fileUrl,
         fileUrl,
+        apiUrl: apiFileUrl,
         documentUrl: fileUrl,
         imageUrl: fileUrl,
         videoUrl: fileUrl,
@@ -349,6 +359,12 @@ app.get('/api/donor/donations', authMiddleware, donorProfileRoutes.handleDonatio
 app.get('/api/donor/history', authMiddleware, donorProfileRoutes.handleDonationHistory);
 app.get('/api/donors/donation-history', authMiddleware, donorProfileRoutes.handleDonationHistory);
 app.get('/api/dan/my-donations', authMiddleware, donorProfileRoutes.handleDonationHistory);
+
+// Direct Payment Gateway Donation Endpoints (Campaign, NGO & Daan)
+const { handleGatewayDonation } = require('./routes/donor/donations');
+app.post('/api/donations/gateway', handleGatewayDonation);
+app.post('/api/donations/donate', handleGatewayDonation);
+app.post('/api/donate', handleGatewayDonation);
 
 app.get('/api/donor/referrals/stats', authMiddleware, donorReferralsRoutes.handleReferralStats);
 app.get('/api/donor/referrals', authMiddleware, donorReferralsRoutes.handleReferralStats);

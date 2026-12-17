@@ -77,47 +77,129 @@ async function findNgoForUser(user) {
   return NGO.findOne({ $or: orConds });
 }
 
-// Auto-seed user's registered bank account from NGO/User profile if none exist in BankAccount collection
+// Auto-seed user's registered bank accounts from NGO/User profile AND Individual Campaigns (campaign.bankDetails)
 async function ensureUserBankAccounts(user, ngo = null) {
   if (!user) return [];
   let accounts = await BankAccount.find({ userId: user._id, isActive: { $ne: false } })
     .sort({ isDefault: -1, createdAt: -1 });
 
-  if (accounts.length === 0) {
-    const resolvedNgo = ngo || (await findNgoForUser(user));
-    const accNum = resolvedNgo?.bankAccountNumber || user.bankAccountNumber || '';
-    const bankName = resolvedNgo?.bankName || user.bankName || '';
-    const holder = resolvedNgo?.bankAccountHolder || user.bankAccountHolder || resolvedNgo?.name || user.name || '';
-    const ifsc = resolvedNgo?.bankIFSC || user.bankIFSC || '';
-    const branch = resolvedNgo?.bankBranch || user.bankBranch || '';
+  const existingAccNums = new Set(
+    accounts.map(a => String(a.accountNumber || '').replace(/\s+/g, '').toLowerCase()).filter(Boolean)
+  );
 
-    if (accNum && bankName && ifsc) {
-      const isProfileVerified = Boolean(
-        resolvedNgo?.status === 'Verified' || user.verified === true || user.verificationStatus === 'Verified'
+  const resolvedNgo = ngo || (await findNgoForUser(user));
+  const candidates = [];
+
+  // 1. From NGO or User profile bank fields
+  const profileAccNum = resolvedNgo?.bankAccountNumber || user.bankAccountNumber || '';
+  const profileBankName = resolvedNgo?.bankName || user.bankName || '';
+  const profileHolder = resolvedNgo?.bankAccountHolder || user.bankAccountHolder || resolvedNgo?.name || user.name || '';
+  const profileIfsc = resolvedNgo?.bankIFSC || user.bankIFSC || '';
+  const profileBranch = resolvedNgo?.bankBranch || user.bankBranch || '';
+
+  if (profileAccNum && profileBankName) {
+    const isProfileVerified = Boolean(
+      resolvedNgo?.status === 'Verified' || user.verified === true || user.verificationStatus === 'Verified'
+    );
+    candidates.push({
+      ngoId: resolvedNgo?._id || null,
+      bankName: profileBankName,
+      accountNumber: profileAccNum,
+      accountHolderName: profileHolder || 'Account Holder',
+      ifscCode: profileIfsc || 'PENDING',
+      branchName: profileBranch,
+      accountType: user.role === 'donor' ? 'Savings Account' : 'Current Account',
+      cancelledChequeDoc: resolvedNgo?.cancelledChequeDoc || user.cancelledChequeDoc || null,
+      verificationStatus: isProfileVerified ? 'Verified' : 'Pending'
+    });
+  }
+
+  // 2. From Campaigns created by this user (especially Individual users who add bank details during campaign creation)
+  const campConds = [{ userId: user._id }];
+  if (user.phone && String(user.phone).trim()) {
+    campConds.push(buildPhoneFilter(user.phone));
+    campConds.push({ userPhone: String(user.phone).trim() });
+  }
+  const userCampaigns = await Campaign.find({
+    $or: campConds,
+    'bankDetails.accountNumber': { $exists: true, $nin: [null, ''] }
+  }).sort({ createdAt: -1 }).lean();
+
+  for (const c of userCampaigns) {
+    const bd = c.bankDetails || {};
+    const cAcc = String(bd.accountNumber || bd.bankAccountNumber || '').replace(/\s+/g, '').trim();
+    const cBank = String(bd.bankName || '').trim();
+    const cHolder = String(bd.holderName || bd.accountHolderName || bd.bankAccountHolder || c.user || user.name || '').trim();
+    const cIfsc = String(bd.ifscCode || bd.ifsc || bd.bankIFSC || '').toUpperCase().trim();
+    const cBranch = String(bd.branchName || bd.branch || '').trim();
+
+    if (cAcc && cBank) {
+      const isCampVerified = Boolean(
+        c.isVerified === true || c.verificationStatus === 'Approved' || c.status === 'Live' || c.status === 'Completed'
       );
-      const masked = maskAccountNumber(accNum);
-      const created = new BankAccount({
-        accountId: `BNK-${Date.now().toString().slice(-6)}`,
-        userId: user._id,
-        ngoId: resolvedNgo?._id || null,
-        bankName,
-        accountNumber: accNum,
-        maskedAccountNumber: masked,
-        last4: String(accNum).slice(-4),
-        accountHolderName: holder || 'Account Holder',
-        ifscCode: String(ifsc).toUpperCase(),
-        branchName: branch,
-        accountType: 'Current Account',
-        cancelledChequeDoc: resolvedNgo?.cancelledChequeDoc || user.cancelledChequeDoc || null,
-        verificationStatus: isProfileVerified ? 'Verified' : 'Pending',
-        isDefault: true,
-        isActive: true
+      candidates.push({
+        ngoId: c.ngoId || resolvedNgo?._id || null,
+        bankName: cBank,
+        accountNumber: cAcc,
+        accountHolderName: cHolder || 'Account Holder',
+        ifscCode: cIfsc || 'PENDING',
+        branchName: cBranch,
+        accountType: user.role === 'donor' ? 'Savings Account' : 'Current Account',
+        cancelledChequeDoc: null,
+        verificationStatus: isCampVerified ? 'Verified' : 'Pending'
       });
-      await created.save();
-      accounts = [created];
     }
   }
+
+  for (const cand of candidates) {
+    const cleanAcc = String(cand.accountNumber || '').replace(/\s+/g, '');
+    const key = cleanAcc.toLowerCase();
+    if (!cleanAcc || existingAccNums.has(key)) continue;
+
+    existingAccNums.add(key);
+    const created = new BankAccount({
+      accountId: `BNK-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 89)}`,
+      userId: user._id,
+      ngoId: cand.ngoId || null,
+      bankName: cand.bankName,
+      accountNumber: cleanAcc,
+      maskedAccountNumber: maskAccountNumber(cleanAcc),
+      last4: cleanAcc.slice(-4),
+      accountHolderName: cand.accountHolderName,
+      ifscCode: String(cand.ifscCode).toUpperCase(),
+      branchName: cand.branchName || '',
+      accountType: cand.accountType || 'Savings Account',
+      cancelledChequeDoc: cand.cancelledChequeDoc || null,
+      verificationStatus: cand.verificationStatus,
+      isDefault: accounts.length === 0,
+      isActive: true
+    });
+    await created.save();
+    accounts.push(created);
+  }
+
   return accounts;
+}
+
+// Backfill campaign-registered bank accounts across all users (used by Admin Bank Verification list)
+async function backfillAllCampaignBankAccounts() {
+  try {
+    const User = require('../models/User');
+    const campaignsWithBank = await Campaign.find({
+      userId: { $ne: null },
+      'bankDetails.accountNumber': { $exists: true, $nin: [null, ''] }
+    }).select('userId bankDetails isVerified verificationStatus status ngoId user').lean();
+
+    const uniqueUserIds = Array.from(new Set(campaignsWithBank.map(c => String(c.userId))));
+    for (const uid of uniqueUserIds) {
+      const u = await User.findById(uid).lean();
+      if (u) {
+        await ensureUserBankAccounts(u);
+      }
+    }
+  } catch (err) {
+    console.error('backfillAllCampaignBankAccounts warning:', err.message);
+  }
 }
 
 function formatBankAccount(acc) {
@@ -388,6 +470,7 @@ module.exports = {
   generateNextWithdrawalRequestId,
   findNgoForUser,
   ensureUserBankAccounts,
+  backfillAllCampaignBankAccounts,
   formatBankAccount,
   computeCampaignWithdrawalMetrics,
   computeUserFundDashboard,

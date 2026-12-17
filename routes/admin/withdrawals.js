@@ -12,7 +12,8 @@ const {
   formatINR,
   formatBankAccount,
   formatWithdrawalRequest,
-  parseINR
+  parseINR,
+  backfillAllCampaignBankAccounts
 } = require('../../utils/withdrawalHelper');
 const { calculateDaysLeft } = require('../../utils/campaignHelper');
 
@@ -22,6 +23,7 @@ const { calculateDaysLeft } = require('../../utils/campaignHelper');
 
 router.get('/bank-accounts', async (req, res) => {
   try {
+    await backfillAllCampaignBankAccounts();
     const { status = 'all', search = '' } = req.query;
     const accounts = await BankAccount.find({ isActive: { $ne: false } })
       .populate('userId', 'name organizationName email phone role')

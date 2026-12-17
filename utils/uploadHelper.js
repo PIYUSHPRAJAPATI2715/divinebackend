@@ -79,9 +79,22 @@ async function ensurePermanentDocUrl(urlStr, req = null, prefix = 'doc') {
     return clean;
   }
 
-  // Check if it's a temporary file host (e.g., tmpfiles.org)
-  const isTemporaryHost = clean.includes('tmpfiles.org') || clean.includes('temp-file') || clean.includes('tmpfile');
-  if (!isTemporaryHost) {
+  // Fix stale https:// on direct IP HTTP port 8000 (which has no TLS termination on Express)
+  if (clean.startsWith('https://195.35.20.150:8000/')) {
+    return clean.replace('https://', 'http://');
+  }
+
+  // Cache files from temporary or ISP-throttled/blocked third-party hosts permanently on our server
+  const isTemporaryOrBlockedHost =
+    clean.includes('tmpfiles.org') ||
+    clean.includes('catbox.moe') ||
+    clean.includes('file.io') ||
+    clean.includes('uguu.se') ||
+    clean.includes('0x0.st') ||
+    clean.includes('transfer.sh') ||
+    clean.includes('temp-file') ||
+    clean.includes('tmpfile');
+  if (!isTemporaryOrBlockedHost) {
     return clean;
   }
 
@@ -104,21 +117,31 @@ async function ensurePermanentDocUrl(urlStr, req = null, prefix = 'doc') {
     const filename = `${prefix}_${Date.now()}_${Math.floor(Math.random() * 10000)}.${parsedExt}`;
     const targetPath = path.join(UPLOADS_DIR, filename);
 
-    const buffer = await new Promise((resolve, reject) => {
+    const requestOpts = {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; DivinePlatform/1.0)',
+        'Accept': '*/*'
+      }
+    };
+
+    const { buffer, contentType } = await new Promise((resolve, reject) => {
       const client = downloadUrl.startsWith('https') ? https : http;
-      const request = client.get(downloadUrl, (response) => {
+      const request = client.get(downloadUrl, requestOpts, (response) => {
         if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
           const redirectUrl = response.headers.location.startsWith('http') 
             ? response.headers.location 
             : new URL(response.headers.location, downloadUrl).toString();
           const redirClient = redirectUrl.startsWith('https') ? https : http;
-          redirClient.get(redirectUrl, (redirRes) => {
+          redirClient.get(redirectUrl, requestOpts, (redirRes) => {
             if (redirRes.statusCode !== 200) {
               return reject(new Error(`Failed to download redirect: status ${redirRes.statusCode}`));
             }
             const chunks = [];
             redirRes.on('data', chunk => chunks.push(chunk));
-            redirRes.on('end', () => resolve(Buffer.concat(chunks)));
+            redirRes.on('end', () => resolve({
+              buffer: Buffer.concat(chunks),
+              contentType: String(redirRes.headers['content-type'] || '')
+            }));
           }).on('error', reject);
           return;
         }
@@ -128,7 +151,10 @@ async function ensurePermanentDocUrl(urlStr, req = null, prefix = 'doc') {
         }
         const chunks = [];
         response.on('data', chunk => chunks.push(chunk));
-        response.on('end', () => resolve(Buffer.concat(chunks)));
+        response.on('end', () => resolve({
+          buffer: Buffer.concat(chunks),
+          contentType: String(response.headers['content-type'] || '')
+        }));
       });
       request.on('error', reject);
       request.setTimeout(12000, () => {
@@ -137,13 +163,14 @@ async function ensurePermanentDocUrl(urlStr, req = null, prefix = 'doc') {
       });
     });
 
-    if (buffer && buffer.length > 0) {
+    // Reject HTML error pages returned with 200/503 wrappers
+    if (buffer && buffer.length > 0 && !contentType.toLowerCase().includes('text/html')) {
       fs.writeFileSync(targetPath, buffer);
       const permanentUrl = `${getBaseUrl(req)}/uploads/${filename}`;
       return permanentUrl;
     }
   } catch (err) {
-    console.warn(`Could not cache temporary file (${clean}):`, err.message);
+    console.warn(`Could not cache remote file (${clean}):`, err.message);
   }
 
   return clean;
@@ -160,8 +187,10 @@ function normalizeDocSync(rawVal, req = null, prefix = 'doc') {
     const parts = clean.split('/uploads/');
     return `${getBaseUrl(req)}/uploads/${parts[1]}`;
   }
-  // If tmpfiles, trigger cache
-  if (clean.includes('tmpfiles.org')) {
+  if (clean.startsWith('https://195.35.20.150:8000/')) {
+    return clean.replace('https://', 'http://');
+  }
+  if (clean.includes('tmpfiles.org') || clean.includes('catbox.moe')) {
     ensurePermanentDocUrl(clean, req, prefix).catch(() => {});
   }
   return clean;

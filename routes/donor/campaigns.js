@@ -10,7 +10,8 @@ const Transaction = require('../../models/Transaction');
 const { buildPhoneFilter, findUserByPhone } = require('../../utils/phone');
 const { resolveEntityPhoto } = require('../../utils/avatar');
 const { syncExpiredCampaigns, calculateDaysLeft, isCampaignExpired } = require('../../utils/campaignHelper');
-const { computeCampaignWithdrawalMetrics } = require('../../utils/withdrawalHelper');
+const { computeCampaignWithdrawalMetrics, ensureUserBankAccounts } = require('../../utils/withdrawalHelper');
+const { ensurePermanentDocUrl } = require('../../utils/uploadHelper');
 
 // Detect media extension by checking magic bytes
 const detectMediaExtension = (buffer, defaultExt = 'mp4') => {
@@ -801,11 +802,33 @@ router.post('/campaigns', async (req, res) => {
     const rawMedicalDocs = req.body.medicalDocs || [];
     const rawVerificationDocs = req.body.verificationDocs || [];
 
-    const identityDocs = Array.isArray(rawIdentityDocs) ? rawIdentityDocs : (rawIdentityDocs ? [rawIdentityDocs] : []);
-    const medicalDocs = Array.isArray(rawMedicalDocs) ? rawMedicalDocs : (rawMedicalDocs ? [rawMedicalDocs] : []);
-    const verificationDocs = Array.isArray(rawVerificationDocs) 
-      ? rawVerificationDocs 
-      : (Array.isArray(documents) ? documents : (identityDocs.length > 0 || medicalDocs.length > 0 ? [...identityDocs, ...medicalDocs] : []));
+    const resolveDocArray = async (arr, prefix) => {
+      const list = Array.isArray(arr) ? arr : (arr ? [arr] : []);
+      return Promise.all(list.map(d => (typeof d === 'string' && d.trim()) ? ensurePermanentDocUrl(d.trim(), req, prefix) : d));
+    };
+
+    const identityDocs = await resolveDocArray(rawIdentityDocs, 'id_doc');
+    const medicalDocs = await resolveDocArray(rawMedicalDocs, 'med_doc');
+    const rawDocList = Array.isArray(documents) ? documents : (documents ? [documents] : []);
+    const permDocuments = await resolveDocArray(rawDocList, 'camp_doc');
+    const verificationDocs = Array.isArray(rawVerificationDocs) && rawVerificationDocs.length > 0
+      ? await resolveDocArray(rawVerificationDocs, 'ver_doc')
+      : (permDocuments.length > 0 ? permDocuments : [...identityDocs, ...medicalDocs]);
+
+    const normalizedBankDetails = (bankDetails && typeof bankDetails === 'object') ? {
+      holderName: bankDetails.holderName || bankDetails.accountHolderName || bankDetails.bankAccountHolder || '',
+      accountNumber: bankDetails.accountNumber || bankDetails.bankAccountNumber || '',
+      bankName: bankDetails.bankName || '',
+      ifscCode: String(bankDetails.ifscCode || bankDetails.ifsc || bankDetails.bankIFSC || '').toUpperCase()
+    } : ((req.body.bankAccountNumber || req.body.accountNumber) ? {
+      holderName: req.body.bankAccountHolder || req.body.accountHolderName || req.body.holderName || '',
+      accountNumber: req.body.bankAccountNumber || req.body.accountNumber || '',
+      bankName: req.body.bankName || '',
+      ifscCode: String(req.body.bankIFSC || req.body.ifscCode || '').toUpperCase()
+    } : null);
+
+    const permImages = await resolveDocArray(validImages.length > 0 ? validImages : [finalCoverImage], 'camp_img');
+    const permVideo = (video && typeof video === 'string' && video.trim()) ? await ensurePermanentDocUrl(video.trim(), req, 'camp_vid') : null;
 
     const newCampaign = new Campaign({
       campaignId: `CMP-${Date.now().toString().slice(-4)}`,
@@ -820,7 +843,7 @@ router.post('/campaigns', async (req, res) => {
       beneficiaryEmail: beneficiaryEmail,
       category: category || 'General Support',
       description: description || '',
-      imageUrl: finalCoverImage,
+      imageUrl: permImages[0] || finalCoverImage,
       goal: `₹${Number(goal).toLocaleString()}`,
       raised: '₹0',
       oneTimeOrMonthly: oneTimeOrMonthly || 'One-Time',
@@ -830,16 +853,20 @@ router.post('/campaigns', async (req, res) => {
       verificationStatus: 'Pending',
       donorsCount: 0,
       endDate: endDate || null,
-      images: validImages.length > 0 ? validImages : [finalCoverImage],
-      video: video || null,
-      documents: documents || [],
+      images: permImages,
+      video: permVideo,
+      documents: permDocuments,
       identityDocs: identityDocs,
       medicalDocs: medicalDocs,
       verificationDocs: verificationDocs,
-      bankDetails: bankDetails || null
+      bankDetails: normalizedBankDetails
     });
     
     await newCampaign.save();
+
+    if (dbUser && normalizedBankDetails?.accountNumber && normalizedBankDetails?.bankName) {
+      await ensureUserBankAccounts(dbUser, ngo);
+    }
     
     try {
       const { createAndSendNotification } = require('../../utils/notification');
@@ -948,6 +975,10 @@ const handleDeactivateCampaign = async (req, res) => {
     campaign.status = 'Inactive';
     await campaign.save();
 
+    if (dbUser && campaign.bankDetails?.accountNumber && campaign.bankDetails?.bankName) {
+      await ensureUserBankAccounts(dbUser);
+    }
+
     const isCampaignVerified = Boolean(campaign.isVerified === true || campaign.status === 'Live' || campaign.previousStatus === 'Live');
 
     const campObj = campaign.toObject();
@@ -1050,6 +1081,10 @@ const handleActivateCampaign = async (req, res) => {
     }
     await campaign.save();
 
+    if (dbUser && campaign.bankDetails?.accountNumber && campaign.bankDetails?.bankName) {
+      await ensureUserBankAccounts(dbUser);
+    }
+
     const isCampaignVerified = Boolean(campaign.isVerified === true || campaign.status === 'Live');
 
     const campObj = campaign.toObject();
@@ -1130,7 +1165,14 @@ const handleUpdateCampaign = async (req, res) => {
     if (status !== undefined) campaign.status = status;
     if (video !== undefined) campaign.video = video;
     if (documents !== undefined) campaign.documents = documents;
-    if (bankDetails !== undefined) campaign.bankDetails = bankDetails;
+    if (bankDetails !== undefined && bankDetails && typeof bankDetails === 'object') {
+      campaign.bankDetails = {
+        holderName: bankDetails.holderName || bankDetails.accountHolderName || bankDetails.bankAccountHolder || '',
+        accountNumber: bankDetails.accountNumber || bankDetails.bankAccountNumber || '',
+        bankName: bankDetails.bankName || '',
+        ifscCode: String(bankDetails.ifscCode || bankDetails.ifsc || bankDetails.bankIFSC || '').toUpperCase()
+      };
+    }
 
     if (req.body.mobile !== undefined || req.body.beneficiaryMobile !== undefined || req.body.phone !== undefined) {
       const bMobile = req.body.mobile || req.body.beneficiaryMobile || req.body.phone || '';
@@ -1196,6 +1238,10 @@ const handleUpdateCampaign = async (req, res) => {
     }
 
     await campaign.save();
+
+    if (dbUser && campaign.bankDetails?.accountNumber && campaign.bankDetails?.bankName) {
+      await ensureUserBankAccounts(dbUser);
+    }
 
     const campaignObj = campaign.toObject();
     const rawImages = (Array.isArray(campaignObj.images) && campaignObj.images.length > 0)

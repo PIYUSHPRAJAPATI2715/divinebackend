@@ -1794,8 +1794,18 @@ router.post('/wallet/topup', authMiddleware, async (req, res) => {
  * @route   POST /api/auth/wallet/donate
  * @access  Private
  */
+const { handleGatewayDonation } = require('./donor/donations');
+
 router.post('/wallet/donate', authMiddleware, async (req, res) => {
   try {
+    const rawMethod = String(req.body?.paymentMethod || req.body?.paymentMode || '').trim().toLowerCase();
+    const hasGatewayRef = Boolean(
+      req.body?.gatewayRefId || req.body?.razorpayPaymentId || req.body?.razorpay_payment_id || req.body?.paymentId || req.body?.utrNumber
+    );
+    if (hasGatewayRef || (rawMethod && !['wallet', 'divine wallet', 'wallet_balance'].includes(rawMethod))) {
+      return handleGatewayDonation(req, res);
+    }
+
     const { campaignId, ngoId, amount } = req.body;
     if (!amount || isNaN(amount) || Number(amount) <= 0) {
       return res.status(400).json({ status: false, message: 'A positive donation amount is required' });
@@ -2003,6 +2013,11 @@ router.post('/wallet/donate', authMiddleware, async (req, res) => {
     res.status(500).json({ status: false, message: err.message });
   }
 });
+
+// Direct Payment Gateway Donation Aliases
+router.post('/gateway/donate', authMiddleware, handleGatewayDonation);
+router.post('/donate/gateway', authMiddleware, handleGatewayDonation);
+router.post('/donate', authMiddleware, handleGatewayDonation);
 
 // Registration handlers
 const registerHandler = async (req, res) => {
