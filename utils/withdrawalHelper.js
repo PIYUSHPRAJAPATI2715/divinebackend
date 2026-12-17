@@ -4,7 +4,7 @@ const Campaign = require('../models/Campaign');
 const NGO = require('../models/NGO');
 const Transaction = require('../models/Transaction');
 const DanDonation = require('../models/DanDonation');
-const { buildPhoneFilter } = require('./phone');
+const { buildPhoneFilter, getPhoneVariants } = require('./phone');
 const { calculateDaysLeft, isCampaignExpired } = require('./campaignHelper');
 
 const PLATFORM_FEE_PERCENT = 5;
@@ -78,7 +78,7 @@ async function findNgoForUser(user) {
 }
 
 // Auto-seed user's registered bank accounts from NGO/User profile AND Individual Campaigns (campaign.bankDetails)
-async function ensureUserBankAccounts(user, ngo = null) {
+async function ensureUserBankAccounts(user, ngo = null, extraCampaign = null) {
   if (!user) return [];
   let accounts = await BankAccount.find({ userId: user._id, isActive: { $ne: false } })
     .sort({ isDefault: -1, createdAt: -1 });
@@ -117,13 +117,26 @@ async function ensureUserBankAccounts(user, ngo = null) {
   // 2. From Campaigns created by this user (especially Individual users who add bank details during campaign creation)
   const campConds = [{ userId: user._id }];
   if (user.phone && String(user.phone).trim()) {
-    campConds.push(buildPhoneFilter(user.phone));
-    campConds.push({ userPhone: String(user.phone).trim() });
+    const phoneVariants = getPhoneVariants(user.phone);
+    if (phoneVariants.length > 0) {
+      campConds.push({ userPhone: { $in: phoneVariants } });
+      campConds.push({ mobile: { $in: phoneVariants } });
+    }
+  }
+  if (user.email && String(user.email).trim()) {
+    campConds.push({ email: String(user.email).trim() });
   }
   const userCampaigns = await Campaign.find({
     $or: campConds,
     'bankDetails.accountNumber': { $exists: true, $nin: [null, ''] }
   }).sort({ createdAt: -1 }).lean();
+
+  if (extraCampaign && extraCampaign.bankDetails && extraCampaign.bankDetails.accountNumber) {
+    const alreadyInList = userCampaigns.some(c => String(c._id) === String(extraCampaign._id));
+    if (!alreadyInList) {
+      userCampaigns.unshift(extraCampaign.toObject ? extraCampaign.toObject() : extraCampaign);
+    }
+  }
 
   for (const c of userCampaigns) {
     const bd = c.bankDetails || {};

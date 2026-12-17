@@ -7,6 +7,7 @@ const Campaign = require('../models/Campaign');
 const BankAccount = require('../models/BankAccount');
 const WithdrawalRequest = require('../models/WithdrawalRequest');
 const { ensurePermanentDocUrl } = require('../utils/uploadHelper');
+const { normalizePhone } = require('../utils/phone');
 const { createAndSendNotification } = require('../utils/notification');
 const {
   PLATFORM_FEE_PERCENT,
@@ -337,7 +338,7 @@ router.get('/campaign/:campaignId', async (req, res) => {
     }
 
     const metrics = await computeCampaignWithdrawalMetrics(campaign);
-    const accounts = await ensureUserBankAccounts(user);
+    const accounts = await ensureUserBankAccounts(user, null, campaign);
     const formattedBanks = accounts.map(formatBankAccount);
     const defaultBank = formattedBanks.find(b => b.isDefault) || formattedBanks[0] || null;
 
@@ -390,8 +391,18 @@ const handleSubmitWithdrawalRequest = async (req, res) => {
       note = ''
     } = req.body;
 
+    let resolvedCampaign = null;
+    if (campaignId) {
+      if (mongoose.Types.ObjectId.isValid(campaignId)) {
+        resolvedCampaign = await Campaign.findById(campaignId);
+      }
+      if (!resolvedCampaign) {
+        resolvedCampaign = await Campaign.findOne({ campaignId });
+      }
+    }
+
     const ngo = await findNgoForUser(user);
-    const accounts = await ensureUserBankAccounts(user, ngo);
+    const accounts = await ensureUserBankAccounts(user, ngo, resolvedCampaign);
 
     // Resolve bank account (selected or active default)
     let selectedBank = null;
@@ -425,7 +436,6 @@ const handleSubmitWithdrawalRequest = async (req, res) => {
 
     const formattedBank = formatBankAccount(selectedBank);
     let withdrawalType = 'NGO Fund';
-    let resolvedCampaign = null;
     let collectedAmount = 0;
     let platformFeeAmount = 0;
     let netPayableAmount = 0;
@@ -433,20 +443,16 @@ const handleSubmitWithdrawalRequest = async (req, res) => {
 
     if (campaignId) {
       withdrawalType = 'Campaign';
-      if (mongoose.Types.ObjectId.isValid(campaignId)) {
-        resolvedCampaign = await Campaign.findById(campaignId);
-      }
-      if (!resolvedCampaign) {
-        resolvedCampaign = await Campaign.findOne({ campaignId });
-      }
       if (!resolvedCampaign) {
         return res.status(404).json({ status: false, message: 'Campaign not found' });
       }
 
-      // Check ownership
+      // Check ownership (handles phone formatting differences via normalizePhone)
+      const uPhone = normalizePhone(user.phone);
+      const cPhone = normalizePhone(resolvedCampaign.userPhone);
       const ownsCampaign = String(resolvedCampaign.userId) === String(user._id)
         || (ngo && String(resolvedCampaign.ngoId) === String(ngo._id))
-        || (user.phone && resolvedCampaign.userPhone === user.phone);
+        || (uPhone && cPhone && uPhone === cPhone);
 
       if (!ownsCampaign) {
         return res.status(403).json({ status: false, message: 'You do not have permission to withdraw from this campaign' });
