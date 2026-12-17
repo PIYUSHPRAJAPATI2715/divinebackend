@@ -108,6 +108,8 @@ function formatFollowerItem(f, followingSet = new Set()) {
   return {
     _id: f._id,
     id: f._id,
+    userId: f._id,
+    ngoId: f.ngoId || null,
     name: fName,
     userName: fName,
     organizationName: f.organizationName || fName,

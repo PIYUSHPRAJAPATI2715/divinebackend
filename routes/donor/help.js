@@ -1,7 +1,9 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const NGO = require('../../models/NGO');
 const User = require('../../models/User');
+const { buildPhoneFilter } = require('../../utils/phone');
 const Review = require('../../models/Review');
 const Referral = require('../../models/Referral');
 const SupportTicket = require('../../models/SupportTicket');
@@ -154,9 +156,128 @@ router.get('/ngos', async (req, res) => {
 
 router.get('/ngos/:id', async (req, res) => {
   try {
-    const ngo = await NGO.findById(req.params.id);
+    const paramId = String(req.params.id || '').trim();
+    let ngo = null;
+    let matchedUser = null;
+
+    if (mongoose.Types.ObjectId.isValid(paramId)) {
+      ngo = await NGO.findById(paramId);
+    }
     if (!ngo) {
+      ngo = await NGO.findOne({ $or: [{ ngoId: paramId }, ...(mongoose.Types.ObjectId.isValid(paramId) ? [{ userId: paramId }] : [])] });
+    }
+
+    // Fallback: follower/following lists often pass User._id — resolve linked NGO (or User profile)
+    if (!ngo && mongoose.Types.ObjectId.isValid(paramId)) {
+      matchedUser = await User.findById(paramId);
+      if (matchedUser && !matchedUser.isDeleted) {
+        const orConds = [{ userId: matchedUser._id }];
+        if (matchedUser.email && matchedUser.email.trim()) orConds.push({ email: matchedUser.email.trim() });
+        if (matchedUser.phone && matchedUser.phone.trim()) orConds.push(buildPhoneFilter(matchedUser.phone.trim()));
+        const uOrg = (matchedUser.organizationName || matchedUser.name || '').trim();
+        if (uOrg && !['Google User', 'Apple User', 'Divine Partner'].includes(uOrg)) {
+          orConds.push({ name: uOrg }, { organizationName: uOrg }, { legalName: uOrg });
+        }
+        ngo = await NGO.findOne({ $or: orConds });
+      }
+    }
+
+    if (!ngo && !matchedUser) {
       return res.status(404).json({ status: false, message: 'NGO details not found' });
+    }
+
+    // Fetch User model associated with NGO if we only had NGO so far
+    let user = matchedUser;
+    if (!user && ngo) {
+      const userOrConds = [];
+      if (ngo.userId) userOrConds.push({ _id: ngo.userId });
+      if (ngo.email && ngo.email.trim()) userOrConds.push({ email: ngo.email.trim() });
+      if (ngo.phone && ngo.phone.trim()) userOrConds.push(buildPhoneFilter(ngo.phone.trim()));
+      if (userOrConds.length > 0) {
+        user = await User.findOne({ $or: userOrConds });
+      }
+    }
+
+    // If follower/following target is a User without a separate NGO collection record, build an NGO-compatible profile object
+    if (!ngo && user) {
+      const userObj = user.toObject();
+      const photos = enrichEntityPhotos(userObj, user.role === 'ngo' ? 'ngo' : 'user');
+      const fallbackRating = await calculateNgoDynamicRating(userObj);
+      const rawUserAwards = (Array.isArray(user.awardsRecognitions) && user.awardsRecognitions.length > 0)
+        ? user.awardsRecognitions
+        : (Array.isArray(user.awards) ? user.awards : []);
+      const normalizedUserAwards = rawUserAwards.map(a => {
+        const docUrl = a.supportingDocument || a.supportingDoc || a.document || a.certificateDoc || '';
+        return {
+          ...a,
+          name: a.name || a.title || 'Excellence Recognition',
+          title: a.title || a.name || 'Excellence Recognition',
+          awardedBy: a.awardedBy || a.issuingOrg || '',
+          issuingOrg: a.issuingOrg || a.awardedBy || '',
+          year: String(a.year || ''),
+          description: a.description || '',
+          document: docUrl,
+          certificateDoc: docUrl,
+          supportingDocument: docUrl,
+          supportingDoc: docUrl
+        };
+      });
+
+      const fallbackData = {
+        ...userObj,
+        _id: user._id,
+        id: user._id,
+        userId: user._id,
+        ngoId: null,
+        name: user.organizationName || user.name || 'Divine Contributor',
+        organizationName: user.organizationName || user.name || 'Divine Contributor',
+        contactPerson: user.authorizedPerson || user.name || '',
+        about: user.about || user.briefProfile || '',
+        ourMission: user.ourMission || '',
+        years: user.years || '',
+        impactStats: user.impactStats || '',
+        rating: fallbackRating.rating,
+        ratingValue: fallbackRating.rating,
+        averageRating: fallbackRating.rating,
+        reviewsCount: fallbackRating.reviewsCount,
+        reviewCount: fallbackRating.reviewsCount,
+        totalReviews: fallbackRating.reviewsCount,
+        reviews: [],
+        ratingDistribution: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
+        distribution: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
+        verification: {
+          isRegistrationVerified: Boolean(user.verified),
+          panVerified: Boolean(user.panNumber),
+          tanVerified: Boolean(user.tanNumber),
+          gstVerified: Boolean(user.gstNumber),
+          taxExempt12AVerified: Boolean(user.registration12A),
+          taxExempt80GVerified: Boolean(user.registration80G),
+          darpanVerified: Boolean(user.hasDarpan),
+          csr1Verified: Boolean(user.hasCSR1),
+          fcraVerified: Boolean(user.hasFCRA),
+          documentsStatus: {
+            registrationNumber: user.registrationNumber || '',
+            panNumber: user.panNumber || '',
+            tanNumber: user.tanNumber || '',
+            gstNumber: user.gstNumber || '',
+            registration12A: user.registration12A || '',
+            registration80G: user.registration80G || ''
+          }
+        },
+        transparency: {
+          totalCampaigns: user.verifiedCampaignsCount || 0,
+          totalDaanReceived: 0,
+          totalPayoutsGranted: 0,
+          activityProofUploaded: Array.isArray(user.activityProof) && user.activityProof.length > 0,
+          activityGallery: user.activityProof || [],
+          payoutHistory: []
+        },
+        awards: normalizedUserAwards,
+        awardsRecognitions: normalizedUserAwards,
+        awardDetails: normalizedUserAwards,
+        ...photos
+      };
+      return res.json({ status: true, data: fallbackData });
     }
 
     // 1. Fetch Dynamic Rating & Reviews for this NGO and its campaigns
@@ -184,14 +305,6 @@ router.get('/ngos/:id', async (req, res) => {
         status: obj.status || 'Approved',
         createdAt: obj.createdAt
       };
-    });
-
-    // 2. Fetch User model associated with NGO to get KYC/Document details
-    const user = await User.findOne({
-      $or: [
-        { phone: ngo.phone },
-        { email: ngo.email }
-      ]
     });
 
     const verification = {
